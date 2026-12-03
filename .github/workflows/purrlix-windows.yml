@@ -1,9 +1,9 @@
-name: Purrlix Windows Mods test build
+name: Purrlix Windows HUD test build
 
 on:
   workflow_dispatch:
   push:
-    branches: [purrlix-windows-mods-test]
+    branches: [purrlix-windows-hud-autosetup]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-Mods-Test
+            artifact: Purrlix-Launcher-Windows-x64-HUD-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -87,6 +87,11 @@ jobs:
         run: |
           bun run tauri build --ci --target "$TARGET" --bundles "$BUNDLE" -- --locked
 
+      - name: Test Fabric HUD auto-setup on Windows
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked purrlix_client::tests
+
       - name: Verify and stage package
         shell: bash
         run: |
@@ -127,6 +132,8 @@ jobs:
               f"Corresponding GPL source: {source}",
               'Development build. No Windows Authenticode signature or macOS notarization is provided.',
               'Minecraft Java and a Minecraft account are not bundled.',
+            'For Purrlix HUD: My builds > Set up Purrlix Client > Play. The bundled mod is installed automatically for compatible Fabric 1.21.11 builds.',
+            'Right Shift in a world opens the local HUD and capes. Do not install a second JAR manually.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
