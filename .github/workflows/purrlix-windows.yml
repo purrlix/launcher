@@ -1,0 +1,211 @@
+name: Purrlix desktop builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [purrlix-desktop-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purrlix-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            bundle: nsis
+            extension: exe
+            artifact: Purrlix-Launcher-Windows-x64
+          - label: Linux x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundle: deb
+            extension: deb
+            artifact: Purrlix-Launcher-Linux-x64
+          - label: macOS Apple Silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bundle: dmg
+            extension: dmg
+            artifact: Purrlix-Launcher-macOS-Apple-Silicon
+          - label: macOS Intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundle: dmg
+            extension: dmg
+            artifact: Purrlix-Launcher-macOS-Intel
+    env:
+      PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
+      TARGET: ${{ matrix.target }}
+      BUNDLE: ${{ matrix.bundle }}
+      BUNDLE_EXTENSION: ${{ matrix.extension }}
+      PLATFORM_NAME: ${{ matrix.label }}
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Apply source overlay when present
+        if: ${{ hashFiles('.purrlix-build/apply-overlay.py') != '' }}
+        run: python .purrlix-build/apply-overlay.py
+
+      - name: Replace private-preview artwork for distribution
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          # Use Purrlix's existing generated purple landscape, not the base game's hero art.
+          art = Path('public/plus/rig-26.webp').read_bytes()
+          if hashlib.sha256(art).hexdigest() != 'ee3820d01772ce6c5a2d96d7b072132f125980b39692019601c1f7d0ab9c5e47':
+              raise SystemExit('Purrlix-specific replacement artwork is missing or has changed.')
+          Path('public/plus/hero-gold.webp').write_bytes(art)
+          PY
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config file patchelf libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libasound2-dev libssl-dev libdbus-1-dev
+          echo "RUSTUP_HOME=$HOME/.rustup" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.5'
+
+      - run: bun install --frozen-lockfile
+      - run: python scripts/purrlix-default-skins.py
+
+      - name: Build launcher and native package
+        shell: bash
+        run: |
+          bun run tauri build --ci --target "$TARGET" --bundles "$BUNDLE" -- --locked
+
+      - name: Verify and stage package
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import tempfile
+
+          base = pathlib.Path('src-tauri/target') / os.environ['TARGET'] / 'release' / 'bundle' / os.environ['BUNDLE']
+          packages = sorted(base.glob('*.' + os.environ['BUNDLE_EXTENSION']))
+          if len(packages) != 1 or packages[0].stat().st_size == 0:
+              raise SystemExit(f'Expected one nonempty package in {base}; found {packages}')
+          package = packages[0]
+          if os.environ['BUNDLE'] == 'deb':
+              with tempfile.TemporaryDirectory() as work:
+                  subprocess.run(['dpkg-deb', '-x', str(package), work], check=True)
+                  subprocess.run([str(pathlib.Path(work) / 'usr/bin/purrlix-launcher'), '--version'], check=True, timeout=20)
+          if os.environ['BUNDLE'] == 'dmg':
+              subprocess.run(['hdiutil', 'verify', str(package.resolve())], check=True, timeout=120)
+          if os.environ['BUNDLE'] == 'nsis':
+              with package.open('rb') as f:
+                  if f.read(2) != b'MZ':
+                      raise SystemExit(f'Invalid Windows executable header: {package}')
+
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'purrlix-binaries'
+          out.mkdir()
+          for item in [package, *map(pathlib.Path, ('LICENSE', 'NOTICE', 'THIRD-PARTY.md', 'TRADEMARK.md'))]:
+              shutil.copy2(item, out / item.name)
+          with package.open('rb') as f:
+              digest = hashlib.file_digest(f, 'sha256').hexdigest()
+          (out / 'SHA256SUMS.txt').write_text(f'{digest}  {package.name}\n', encoding='utf-8')
+          source = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/tree/{os.environ['GITHUB_SHA']}"
+          notes = [
+              f"Purrlix Launcher: {os.environ['PLATFORM_NAME']}",
+              f"Corresponding GPL source: {source}",
+              'Development build. No Windows Authenticode signature or macOS notarization is provided.',
+              'Minecraft Java and a Minecraft account are not bundled.',
+          ]
+          (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write(f"**{notes[0]}**: `{package.name}` is in the downloadable artifact ZIP.\n")
+          PY
+
+      - name: Upload binary ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/purrlix-binaries/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  combined:
+    name: One desktop ZIP
+    needs: [desktop]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Purrlix-Launcher-*
+          path: desktop-bundle
+      - name: Verify combined package
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, shutil
+          out = pathlib.Path('desktop-bundle')
+          for label, ext in [('Windows-x64','exe'),('Linux-x64','deb'),
+                             ('macOS-Apple-Silicon','dmg'),('macOS-Intel','dmg')]:
+              folder = out / ('Purrlix-Launcher-' + label)
+              packages = list(folder.glob('*.' + ext))
+              assert len(packages) == 1 and packages[0].stat().st_size > 0, label
+              with packages[0].open('rb') as f:
+                  digest = hashlib.sha256(f.read()).hexdigest()
+              assert (folder / 'SHA256SUMS.txt').read_text().split()[0] == digest, label
+          addon = pathlib.Path('.purrlix-build/Purrlix-Splash-Fabric-1.21.11.jar')
+          if addon.exists():
+              assert hashlib.sha256(addon.read_bytes()).hexdigest() == '080b48bf7d5d863078e30930f9a389b640ae19377002fd051d455fb54a386a6f'
+              shutil.copy2(addon, out / addon.name)
+          (out / 'START-HERE.txt').write_text(
+            'Purrlix Launcher desktop test builds\n'
+            'Windows: NSIS installer (.exe). Linux x64: Debian package (.deb). '
+            'macOS: choose the Intel or Apple Silicon disk image.\n'
+            'The launcher is not signed or notarized. Android is not in this ZIP.\n'
+            'Optional splash JAR: put in the mods folder of Minecraft Java 1.21.11 with Fabric Loader 0.18.4 or newer. '
+            'Do not install alongside Millida. The JAR is only the startup screen.\n',
+            encoding='utf-8')
+          PY
+      - name: Upload one desktop ZIP
+        id: combined_upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Purrlix-Desktop-All
+          path: desktop-bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

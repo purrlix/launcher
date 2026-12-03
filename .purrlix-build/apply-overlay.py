@@ -1,0 +1,22 @@
+"""Verify the Purrlix overlay and apply only worktree changes to this CI checkout."""
+from pathlib import Path
+import hashlib, json, re, subprocess
+here = Path(__file__).resolve().parent
+root = here.parent
+m = json.loads((here / 'manifest.json').read_text())
+assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
+head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+if head != m['base']:
+    parent = subprocess.check_output(['git','rev-parse','HEAD^'],cwd=root,text=True).strip()
+    if parent != m['base']:
+        raise SystemExit('Unexpected Purrlix base commit')
+parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
+assert parts and [p.name for p in parts] == [f'part-{i:03}' for i in range(len(parts))]
+pack = b''.join(p.read_bytes() for p in parts)
+if len(pack) != m['size'] or hashlib.sha256(pack).hexdigest() != m['sha256']:
+    raise SystemExit('Purrlix source overlay checksum mismatch')
+subprocess.run(['git','index-pack','--stdin','--fix-thin'],input=pack,cwd=root,check=True)
+parents = subprocess.check_output(['git','show','-s','--format=%P',m['source']],cwd=root,text=True).strip()
+if parents != m['base']:
+    raise SystemExit('Unexpected source-overlay parent')
+subprocess.run(['git','restore',f"--source={m['source']}",'--worktree','--','.',':(exclude).github/workflows/',':(exclude).purrlix-build/'],cwd=root,check=True)
