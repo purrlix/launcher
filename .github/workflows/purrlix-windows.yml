@@ -1,9 +1,9 @@
-name: Purrlix desktop builds
+name: Purrlix Windows Mods test build
 
 on:
   workflow_dispatch:
   push:
-    branches: [purrlix-desktop-build]
+    branches: [purrlix-windows-mods-test]
 
 permissions:
   contents: read
@@ -26,25 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64
-          - label: Linux x64
-            runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            bundle: deb
-            extension: deb
-            artifact: Purrlix-Launcher-Linux-x64
-          - label: macOS Apple Silicon
-            runner: macos-15
-            target: aarch64-apple-darwin
-            bundle: dmg
-            extension: dmg
-            artifact: Purrlix-Launcher-macOS-Apple-Silicon
-          - label: macOS Intel
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-            bundle: dmg
-            extension: dmg
-            artifact: Purrlix-Launcher-macOS-Intel
+            artifact: Purrlix-Launcher-Windows-x64-Mods-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -160,52 +142,3 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  combined:
-    name: One desktop ZIP
-    needs: [desktop]
-    runs-on: ubuntu-22.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: Purrlix-Launcher-*
-          path: desktop-bundle
-      - name: Verify combined package
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import hashlib, pathlib, shutil
-          out = pathlib.Path('desktop-bundle')
-          for label, ext in [('Windows-x64','exe'),('Linux-x64','deb'),
-                             ('macOS-Apple-Silicon','dmg'),('macOS-Intel','dmg')]:
-              folder = out / ('Purrlix-Launcher-' + label)
-              packages = list(folder.glob('*.' + ext))
-              assert len(packages) == 1 and packages[0].stat().st_size > 0, label
-              with packages[0].open('rb') as f:
-                  digest = hashlib.sha256(f.read()).hexdigest()
-              assert (folder / 'SHA256SUMS.txt').read_text().split()[0] == digest, label
-          addon = pathlib.Path('.purrlix-build/Purrlix-Splash-Fabric-1.21.11.jar')
-          if addon.exists():
-              assert hashlib.sha256(addon.read_bytes()).hexdigest() == '080b48bf7d5d863078e30930f9a389b640ae19377002fd051d455fb54a386a6f'
-              shutil.copy2(addon, out / addon.name)
-          (out / 'START-HERE.txt').write_text(
-            'Purrlix Launcher desktop test builds\n'
-            'Windows: NSIS installer (.exe). Linux x64: Debian package (.deb). '
-            'macOS: choose the Intel or Apple Silicon disk image.\n'
-            'The launcher is not signed or notarized. Android is not in this ZIP.\n'
-            'Optional splash JAR: put in the mods folder of Minecraft Java 1.21.11 with Fabric Loader 0.18.4 or newer. '
-            'Do not install alongside Millida. The JAR is only the startup screen.\n',
-            encoding='utf-8')
-          PY
-      - name: Upload one desktop ZIP
-        id: combined_upload
-        uses: actions/upload-artifact@v4
-        with:
-          name: Purrlix-Desktop-All
-          path: desktop-bundle/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14

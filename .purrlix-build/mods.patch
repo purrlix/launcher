@@ -1,0 +1,209 @@
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1122,6 +1122,7 @@
+               <header className="topbar" aria-label="Purrlix navigation" style={{ display: 'flex', gap: 12, alignItems: 'center', paddingInline: 12 }}>
+                 <button className={'btn sm ' + (screen === 'play' ? 'primary' : 'secondary')} aria-current={screen === 'play' ? 'page' : undefined} type="button" onClick={() => onNav('play')}>Home</button>
+                 <button className={'btn sm ' + (screen === 'builds' ? 'primary' : 'secondary')} aria-current={screen === 'builds' ? 'page' : undefined} type="button" onClick={() => onNav('builds')}>My builds</button>
++                <button className={'btn sm ' + (screen === 'mods' ? 'primary' : 'secondary')} aria-current={screen === 'mods' ? 'page' : undefined} type="button" onClick={() => onNav('mods')}>Mods</button>
+                 <button className="btn sm secondary" aria-current={screen === 'skins' ? 'page' : undefined} type="button" onClick={() => onNav('skins')}>Skins</button>
+                 <button className="btn sm secondary" type="button" aria-pressed={screen === 'play' && serversOpen} onClick={() => {
+                   usePurrlixServerPanel.setState({ open: screen !== 'play' || !serversOpen })
+@@ -1180,7 +1181,7 @@
+               )}
+               {screen === 'mods' && (
+                 <Guard what="Каталог">
+-                  <Mods on />
++                  {CLOUD_SERVICES ? <Mods on /> : <PurrlixLibrary key="mods" startOnMods />}
+                 </Guard>
+               )}
+               {screen === 'skins' && (
+diff --git a/src/screens/PurrlixLibrary.tsx b/src/screens/PurrlixLibrary.tsx
+--- a/src/screens/PurrlixLibrary.tsx
++++ b/src/screens/PurrlixLibrary.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useRef, useState, type FormEvent } from 'react'
+ import { Icon } from '../components/Icon'
+ import { BuildIcon } from '../components/playhub/BuildIcon'
+-import { installModpack, type Profile } from '../ipc/commands'
++import { installContent, installModpack, type Profile } from '../ipc/commands'
+ import { hasTauri } from '../ipc/tauri'
+ import { MODRINTH_API, openExt } from '../lib/api'
+ import { LOADER_NAME } from '../lib/format'
+@@ -38,6 +38,12 @@
+   { slug: 'simply-better', title: 'Simply Better', description: 'A Fabric pack with vanilla-style quality-of-life additions.', art: 'rose' },
+ ]
+ 
++const performanceMods = [
++  { slug: 'fabric-api', title: 'Fabric API' },
++  { slug: 'sodium', title: 'Sodium' },
++  { slug: 'lithium', title: 'Lithium' },
++]
++
+ const validSlug = (slug: unknown): slug is string => typeof slug === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(slug)
+ 
+ function catalogArtwork(value: unknown): string | undefined {
+@@ -68,20 +74,24 @@
+   useLobby.getState().pick({ kind: 'build', name: p.name })
+ }
+ 
+-export function PurrlixLibrary() {
++export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean }) {
+   const profiles = useProfiles((s) => s.profiles)
+   const selected = useProfiles((s) => s.selected)
++  const guarded = useProfiles((s) => s.guarded)
+   const picked = useLobby((s) => s.picked)
+   const active = profiles.find((p) => picked?.kind === 'build' && picked.name === p.name)
+     || profiles.find((p) => p.name === selected) || profiles[0]
+-  const [tab, setTab] = useState<'library' | 'catalog'>('library')
+-  const [kind, setKind] = useState<Kind>('modpack')
++  const [tab, setTab] = useState<'library' | 'catalog'>(startOnMods ? 'catalog' : 'library')
++  const [kind, setKind] = useState<Kind>(startOnMods ? 'mod' : 'modpack')
+   const [query, setQuery] = useState('')
+   const [results, setResults] = useState<Project[] | null>(null)
+   const [featured, setFeatured] = useState<Project[]>(recommended)
+   const [loading, setLoading] = useState(false)
+   const [error, setError] = useState('')
+   const [installing, setInstalling] = useState<string | null>(null)
++  const [installResult, setInstallResult] = useState('')
++  const activeLoader = active?.loader?.toLowerCase() || (active?.fabric ? 'fabric' : 'vanilla')
++  const writableBuild = !!active && !guarded.includes(active.name)
+   const confirmInstall = useRef(false)
+   const request = useRef<AbortController | null>(null)
+ 
+@@ -105,6 +115,8 @@
+     }).catch(() => {}).finally(() => clearTimeout(timeout))
+     return () => { controller.abort(); clearTimeout(timeout) }
+   }, [])
++
++  useEffect(() => { if (startOnMods) void runSearch('', 'mod') }, [startOnMods])
+ 
+   function openContent(which: Manage) {
+     if (!active) {
+@@ -199,6 +211,62 @@
+     }
+   }
+ 
++
++  async function installIntoBuild(projects: { slug: string; title: string }[], type: Exclude<Kind, 'modpack'>, auto = false) {
++    if (installing || confirmInstall.current) return
++    if (!hasTauri()) {
++      showToast('Open the desktop launcher to install content.', 'error')
++      return
++    }
++    if (!active) { openModal('nbModal'); return }
++    if (!writableBuild || (type === 'mod' && activeLoader === 'vanilla') || (auto && activeLoader !== 'fabric')) {
++      showToast('Select an editable build with a compatible mod loader first.', 'error')
++      return
++    }
++    const target = active
++    const label = auto ? 'Auto Mods' : projects[0].title
++    confirmInstall.current = true
++    try {
++      const confirmed = await uiConfirm(
++        'Download ' + projects.map((p) => p.title).join(', ') + ' from Modrinth into ' + target.name + ' (' + LOADER_NAME(target) + ' ' + target.version + ')? Only compatible versions will be installed.',
++        { title: 'Install ' + label, confirmLabel: 'Install', cancelLabel: 'Cancel', danger: false },
++      )
++      if (!confirmed) return
++      setInstallResult('')
++      setInstalling(auto ? '__auto' : projects[0].slug)
++      const installed: string[] = []
++      const skipped: string[] = []
++      const warnings: string[] = []
++      for (const p of projects) {
++        const live = useProfiles.getState()
++        const current = live.profiles.find((candidate) => candidate.name === target.name)
++        if (!current || current.version !== target.version || current.loader !== target.loader || current.fabric !== target.fabric || live.guarded.includes(target.name)) {
++          skipped.push(p.title + ' (build changed)')
++          continue
++        }
++        try {
++          const result = await installContent(p.slug, target.version, target.name, type, false)
++          if (result.file) {
++            installed.push(p.title)
++            if (result.warning) warnings.push(p.title)
++          } else skipped.push(p.title + ' (no compatible version)')
++        } catch {
++          skipped.push(p.title + ' (install failed)')
++        }
++      }
++      const summary = [
++        installed.length && 'Installed in ' + target.name + ': ' + installed.join(', '),
++        skipped.length && 'Not installed: ' + skipped.join(', '),
++        warnings.length && 'Check missing dependencies for: ' + warnings.join(', '),
++      ].filter(Boolean).join('. ')
++      setInstallResult(summary)
++      showToast(summary, skipped.length || warnings.length ? 'error' : 'ok')
++    } finally {
++      confirmInstall.current = false
++      setInstalling(null)
++    }
++  }
++
+   function projects(rows: Project[], type: Kind) {
+     return (
+       <div className="pl-project-grid">
+@@ -217,7 +285,11 @@
+               <p>{p.description}</p>
+               <div className="pl-project-actions">
+                 <button type="button" className="btn sm secondary" onClick={() => openExt('https://modrinth.com/project/' + p.slug)}>View <span className="pl-sr-only">{p.title} on Modrinth</span></button>
+-                {type === 'modpack' && <button type="button" className="btn sm primary" disabled={!!installing} onClick={() => void install(p)}>{installing === p.slug ? 'Installing…' : 'Install'} <span className="pl-sr-only">{p.title}</span></button>}
++                {<button type="button" className="btn sm primary"
++                  disabled={!!installing || (type !== 'modpack' && !!active && (!writableBuild || (type === 'mod' && activeLoader === 'vanilla')))}
++                  onClick={() => type === 'modpack' ? void install(p) : void installIntoBuild([p], type)}>
++                  {installing === p.slug ? 'Installing…' : type !== 'modpack' && !active ? 'Create build to install' : 'Install'} <span className="pl-sr-only">{p.title}</span>
++                </button>}
+               </div>
+             </div>
+           </article>
+@@ -282,6 +354,26 @@
+           </>
+         )}
+ 
++        {tab === 'catalog' && kind !== 'modpack' && (
++          <div className="pl-target">
++            {active ? (
++              <label>Install into <select aria-label="Install into build" value={active.name} disabled={!!installing} onChange={(e) => {
++                const build = profiles.find((p) => p.name === e.target.value)
++                if (build) { selectProfile(build); setInstallResult('') }
++              }}>
++                {profiles.map((p) => <option value={p.name} key={p.name}>{p.name} · {LOADER_NAME(p)} {p.version}</option>)}
++              </select></label>
++            ) : <button type="button" className="btn sm secondary" onClick={() => openModal('nbModal')}>Create a build</button>}
++            {kind === 'mod' && active && <button type="button" className="btn sm secondary"
++              disabled={!!installing || !writableBuild || activeLoader !== 'fabric'}
++              onClick={() => void installIntoBuild(performanceMods, 'mod', true)}
++            >{installing === '__auto' ? 'Installing…' : 'Auto Mods · Fabric performance'}</button>}
++            {kind === 'mod' && activeLoader === 'vanilla' && <span>Mods need a modded build. Choose Fabric for Auto Mods.</span>}
++            {kind === 'mod' && active && activeLoader !== 'vanilla' && activeLoader !== 'fabric' && <span>Auto Mods is available for Fabric builds.</span>}
++            {active && !writableBuild && <span>This build is protected.</span>}
++          </div>
++        )}
++        {installResult && <p className="pl-message" role="status">{installResult}</p>}
+         <form className="pl-search" onSubmit={submitSearch} role="search">
+           <div><Icon id="i-search" /><input aria-label="Search Modrinth" type="search" value={query} maxLength={120} placeholder={tab === 'library' ? 'Search modpacks on Modrinth…' : 'Search ' + kinds.find((x) => x.id === kind)!.name.toLowerCase() + ' on Modrinth…'} onChange={(e) => setQuery(e.target.value)} /></div>
+           <button type="submit" className="btn md primary">Search</button>
+diff --git a/src/styles/pixel/purrlix-library.css b/src/styles/pixel/purrlix-library.css
+--- a/src/styles/pixel/purrlix-library.css
++++ b/src/styles/pixel/purrlix-library.css
+@@ -77,3 +77,20 @@
+   .pl-build-grid,.pl-project-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ }
+ @media (max-width: 530px) { .pl-build-grid,.pl-project-grid { grid-template-columns: 1fr; } }
++
++.purrlix-library .pl-target {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: 10px;
++  margin: 8px 0 14px;
++}
++.purrlix-library .pl-target label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
++.purrlix-library .pl-target select {
++  max-width: 100%;
++  padding: 7px 10px;
++  background: #261b33;
++  color: #f6edff;
++  border: 1px solid #614b78;
++  border-radius: 5px;
++}

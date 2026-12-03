@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -20,3 +20,7 @@ parents = subprocess.check_output(['git','show','-s','--format=%P',m['source']],
 if parents != m['base']:
     raise SystemExit('Unexpected source-overlay parent')
 subprocess.run(['git','restore',f"--source={m['source']}",'--worktree','--','.',':(exclude).github/workflows/',':(exclude).purrlix-build/'],cwd=root,check=True)
+
+patch = here / 'mods.patch'
+subprocess.run(['git','apply','--check',str(patch)],cwd=root,check=True)
+subprocess.run(['git','apply',str(patch)],cwd=root,check=True)
