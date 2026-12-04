@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -64,3 +64,23 @@ discord.write_bytes(source)
 polish = here / 'lobby-polish.patch'
 subprocess.run(['git','apply','--ignore-space-change','--check',str(polish)],cwd=root,check=True)
 subprocess.run(['git','apply','--ignore-space-change',str(polish)],cwd=root,check=True)
+
+# Apply only the verified, bundled Fabric releases.
+import tarfile
+fixed = here / 'fabric-matrix.patch'
+subprocess.run(['git','apply','--ignore-space-change','--check',str(fixed)],cwd=root,check=True)
+subprocess.run(['git','apply','--ignore-space-change',str(fixed)],cwd=root,check=True)
+expected = {'Purrlix-Client-Fabric-1.21.11.jar': '3d58979b7465076faa8cf55d295a2914032cc3b017e193ca48ac053a4f3d00ee', 'Purrlix-Client-Fabric-1.21.10.jar': 'a0cd7df5aedd708a26a2cedef45d6af1b775cd3ca6972d40cc9e18a3a165c9d4', 'Purrlix-Client-Fabric-1.21.9.jar': '4de03110de2687992ccdfce42b22aff1168e2309ba55bb16102c9b619f6c8221', 'Purrlix-Client-Fabric-1.21.8.jar': '7f03fa3cb8fc6686bd0b46ccae68a67f35dfb9b41dfd884ce1a024601e435442', 'Purrlix-Client-Fabric-1.21.7.jar': '256b7ecb8a4268d8955cbd57dcb4316cd43cc5625fbce2399baace3243e28a26', 'Purrlix-Client-Fabric-1.21.6.jar': '5bfb467763038180f5faa44a7dd25e543a509fdd65a5409d965040b35f1836f5', 'Purrlix-Client-Fabric-1.21.5.jar': 'b75ab4fcb55171c7a4cd3207447cd90e192d5d7fa31cbf45ba234259676fbd6c', 'Purrlix-Client-Fabric-1.21.4.jar': '8c152225c40ffab64acfe6f804c353388ab15ffaa6dcab769eee7ff3edfec9b4', 'Purrlix-Client-Fabric-1.21.3.jar': 'e0ff4e41a15ef71865c159925e988311b89915b8f705741be94d98b86ca209a6', 'Purrlix-Client-Fabric-1.21.2.jar': '4cc96e808d84e314a30c46550ad086795507eac75e8fa0d8090f7f5961a695fb', 'Purrlix-Client-Fabric-1.21.1.jar': '932a49cffd8d9fc59b11ed174ca01c47c930eb13a54e50d9e31872aacc8c8318', 'Purrlix-Client-Fabric-1.21.jar': '4c7488c387f65beeccf2c265859f7b313cae351904137f8b37f658cda48d508c'}
+matrix = json.loads((root/'src'/'lib'/'purrlixFabricBundles.json').read_text(encoding='utf-8'))
+assert set(expected) == {f"Purrlix-Client-Fabric-{r['minecraft']}.jar" for r in matrix}
+with tarfile.open(here/'purrlix-fabric-matrix.tar.xz','r:xz') as archive:
+    members=archive.getmembers()
+    if len(members)!=len(expected) or set(archive.getnames())!=set(expected):
+        raise SystemExit('Unexpected Purrlix Fabric archive members')
+    for item in members:
+        if not item.isfile() or item.name not in expected or item.size > 2000000:
+            raise SystemExit('Unexpected Purrlix Fabric archive entry')
+        data=archive.extractfile(item).read()
+        if hashlib.sha256(data).hexdigest() != expected[item.name]:
+            raise SystemExit(f'Purrlix Fabric binary checksum mismatch: {item.name}')
+        (resources / item.name).write_bytes(data)

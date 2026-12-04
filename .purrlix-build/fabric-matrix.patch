@@ -1,0 +1,991 @@
+diff --git a/src/components/character/PurrlixWardrobe.tsx b/src/components/character/PurrlixWardrobe.tsx
+index 61fae7d..97a7ff0 100644
+--- a/src/components/character/PurrlixWardrobe.tsx
++++ b/src/components/character/PurrlixWardrobe.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef, useState } from 'react'
+-import { LOCAL_WARDROBE, PURRLIX_CAPE_ID, capeIdOf, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook, type LocalItem, type LocalLook } from '../../lib/purrlixWardrobe'
++import { LOCAL_WARDROBE, PURRLIX_BACKPACK_ID, PURRLIX_CAPE_ID, PURRLIX_CROWN_ID, capeIdOf, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook, type LocalItem, type LocalLook } from '../../lib/purrlixWardrobe'
+ import { localLobbyModel, saveLobbySkin, selectedLocalLobbyLook, selectLobbyModel } from '../../lib/lobbySkin'
+ import { toPngBase64 } from '../../lib/localLook'
+ import { detectSlimFromUrl } from '../../lib/skinArms'
+@@ -26,6 +26,7 @@ const tabs: Section[] = [
+   { key: 'emote', name: 'Emotes', icon: 'ws-emote' },
+ ]
+ 
++const gameItems = new Set([PURRLIX_CAPE_ID, PURRLIX_CROWN_ID, PURRLIX_BACKPACK_ID])
+ const localSkinUrl = (url: string) => url === '/purrlix-steve.png' || url === '/purrlix-alex.png' || /^data:image\/png;base64,/i.test(url)
+ 
+ export function PurrlixWardrobe({ on }: { on: boolean }) {
+@@ -157,8 +158,8 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+     const already = worn[item.slot] === item.id
+     setPreview(null)
+     setFace(!already && (item.slot === 'cape' || item.slot === 'back') ? 'back' : 'front')
+-    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + (item.slot === 'cape'
+-      ? ' equipped in the launcher and compatible Purrlix Fabric worlds.'
++    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + (gameItems.has(item.id)
++      ? ' equipped in your launcher and supported Purrlix Fabric worlds. Visible only to you.'
+       : item.slot === 'emote' ? ' equipped for the launcher lobby.' : ' equipped on your launcher character.'))
+     if (!already && item.slot === 'emote') setEmoteRun((n) => n + 1)
+   }
+@@ -209,7 +210,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+           <div className="pw-header">
+             <p className="pw-kicker">PURRLIX LOCKER</p>
+             <h2>Wardrobe</h2>
+-            <p>Wear accessories on your launcher character. Purrlix Pink also works locally in compatible Purrlix Fabric 1.21.11 worlds. Other items stay in the launcher.</p>
++            <p>Wear accessories on your launcher character. Purrlix Pink, Amethyst Crown and Pixel Pack also appear locally in supported Purrlix Fabric worlds. Pixel Pack is hidden while a cape or chest armor is visible. Other items stay in the launcher.</p>
+           </div>
+           <SectionBar sections={tabs} active={tab} onPick={chooseTab} />
+           <div role="tabpanel" aria-label={tabs.find((x) => x.key === tab)?.name} className="pw-content">
+diff --git a/src/ipc/commands.ts b/src/ipc/commands.ts
+index c407a18..05d51b4 100644
+--- a/src/ipc/commands.ts
++++ b/src/ipc/commands.ts
+@@ -742,6 +742,8 @@ export const installVersion = (
+ export interface LaunchAuth {
+   kind: 'offline' | 'microsoft' | 'millida'
+   purrlixCape?: import('../lib/purrlixWardrobe').LaunchCape
++  purrlixCrown?: boolean
++  purrlixBackpack?: boolean
+   accountId?: string
+   uuid?: string
+   xuid?: string
+diff --git a/src/lib/launch.ts b/src/lib/launch.ts
+index c0f18cb..ab52b09 100644
+--- a/src/lib/launch.ts
++++ b/src/lib/launch.ts
+@@ -1,7 +1,7 @@
+ // The "Play" button: checks before launch, the core call, and what happens around the game. While the game runs, a presence pulse
+ // (/friends/presence/heartbeat) is sent for friends, and the status goes to Discord. Launch statistics: telemetry.ts.
+ import { hasTauri } from '../ipc/tauri'
+-import { launchCapePreference } from './purrlixWardrobe'
++import { launchBackpackPreference, launchCapePreference, launchCrownPreference } from './purrlixWardrobe'
+ import { PACK_ACCESS_PREFIX, cancelLaunch, launchGame, launchProfile, loadProfileSettings, quickPlay, pinServerDat, raiseRunning, runningGames, rememberBeat, setTrayLastBuild, discordPresence as ipcDiscordPresence, openAntivirusSettings, openGameFolder } from '../ipc/commands'
+ import { usePackKey } from '../state/packKey'
+ import { listenLaunchProgress } from '../ipc/events'
+@@ -252,7 +252,9 @@ export function ramMbFor(profile: string): number {
+ async function resolveAuth(profile: string | null, server?: string | null): Promise<{ nick: string; auth: LaunchAuth }> {
+   const acc = getAccount()
+   const purrlixCape = launchCapePreference(acc?.id ?? '')
+-  const offline: { nick: string; auth: LaunchAuth } = { nick: effectiveNick(), auth: { kind: 'offline', purrlixCape } }
++  const purrlixCrown = launchCrownPreference(acc?.id ?? '')
++  const purrlixBackpack = launchBackpackPreference(acc?.id ?? '')
++  const offline: { nick: string; auth: LaunchAuth } = { nick: effectiveNick(), auth: { kind: 'offline', purrlixCape, purrlixCrown, purrlixBackpack } }
+   const native = isNativeGame(useProfiles.getState().profiles.find((p) => p.name === profile))
+   const smp = serverNeedsMillidaAuth(server)
+   const millidaOnly = native || smp || (await profileNeedsMillidaAuth(profile))
+@@ -267,7 +269,7 @@ async function resolveAuth(profile: string | null, server?: string | null): Prom
+   // A live token is required, not just a stored one: Minecraft session tokens expire after a day.
+   if (acc && kind === 'microsoft') {
+     const ms = await ensureMsAuth(acc)
+-    if (ms) return { nick: acc.nick, auth: { kind: 'microsoft', accountId: ms.id, uuid: ms.uuid, xuid: ms.xuid, purrlixCape } }
++    if (ms) return { nick: acc.nick, auth: { kind: 'microsoft', accountId: ms.id, uuid: ms.uuid, xuid: ms.xuid, purrlixCape, purrlixCrown, purrlixBackpack } }
+     const relogin = await uiChoice(
+       t('Вход по лицензии Microsoft истёк — сессия Minecraft больше не действует. Онлайн-серверы такой запуск не примут: игра скажет «Вы не вошли в свой аккаунт Minecraft». Войти заново?'),
+       {
+diff --git b/src/lib/purrlixFabricBundles.json b/src/lib/purrlixFabricBundles.json
+new file mode 100644
+index 0000000..bd4aec0
+--- /dev/null
++++ b/src/lib/purrlixFabricBundles.json
+@@ -0,0 +1,14 @@
++[
++  {"minecraft": "1.21.11", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.10", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.9", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.8", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.7", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.6", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.5", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.4", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.3", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.2", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21.1", "fabricLoader": "0.18.4", "java": 21},
++  {"minecraft": "1.21", "fabricLoader": "0.18.4", "java": 21}
++]
+diff --git a/src/lib/purrlixWardrobe.ts b/src/lib/purrlixWardrobe.ts
+index 7356634..aca2ccc 100644
+--- a/src/lib/purrlixWardrobe.ts
++++ b/src/lib/purrlixWardrobe.ts
+@@ -1,6 +1,8 @@
+ export const LOCAL_WARDROBE_CHANGED = 'purrlix-local-wardrobe-changed'
+ export const PURRLIX_CAPE_URL = '/capes/purrlix-pink.png'
+ export const PURRLIX_CAPE_ID = 'purrlix-pink'
++export const PURRLIX_CROWN_ID = 'purrlix-crown'
++export const PURRLIX_BACKPACK_ID = 'purrlix-pack'
+ 
+ export type WardrobeSlot = 'cape' | 'head' | 'body' | 'back' | 'pet' | 'emote'
+ export interface LocalItem {
+@@ -13,9 +15,9 @@ export interface LocalItem {
+ 
+ export const LOCAL_WARDROBE: readonly LocalItem[] = [
+   { id: PURRLIX_CAPE_ID, slot: 'cape', name: 'Purrlix Pink', description: 'Pink pixel cape with the Purrlix P.', tint: '#f88fda' },
+-  { id: 'purrlix-crown', slot: 'head', name: 'Amethyst Crown', description: 'A midnight crown tipped with amethyst.', tint: '#c58bff' },
++  { id: PURRLIX_CROWN_ID, slot: 'head', name: 'Amethyst Crown', description: 'A midnight crown tipped with amethyst.', tint: '#c58bff' },
+   { id: 'purrlix-badge', slot: 'body', name: 'Star Badge', description: 'A bright pixel badge for your chest.', tint: '#ffd37b' },
+-  { id: 'purrlix-pack', slot: 'back', name: 'Pixel Pack', description: 'A two-tone explorer backpack.', tint: '#63d9d7' },
++  { id: PURRLIX_BACKPACK_ID, slot: 'back', name: 'Pixel Pack', description: 'A two-tone explorer backpack.', tint: '#63d9d7' },
+   { id: 'purrlix-orbit', slot: 'pet', name: 'Orbit Buddy', description: 'A tiny hovering cube with a star antenna.', tint: '#93e7f3' },
+   { id: 'purrlix-salute', slot: 'emote', name: 'Star Salute', description: 'Wave to the wardrobe camera.', tint: '#f9b4e3' },
+ ]
+@@ -48,28 +50,48 @@ export function readLocalLook(accountId: string, store?: ReadStore): LocalLook {
+   catch { return {} }
+ }
+ 
+-function rawCape(raw: string | null | undefined): unknown {
+-  try { return JSON.parse(raw ?? '{}')?.cape }
++function rawSlot(raw: string | null | undefined, slot: WardrobeSlot): unknown {
++  try { return JSON.parse(raw ?? '{}')?.[slot] }
+   catch { return undefined }
+ }
+ 
+ export function launchCapePreference(accountId: string, store?: ReadStore): LaunchCape | undefined {
+   try {
+-    const cape = rawCape((store ?? localStorage).getItem(key(accountId)))
++    const cape = rawSlot((store ?? localStorage).getItem(key(accountId)), 'cape')
+     if (capeIdOf(cape)) return 'PURRLIX_PINK'
+     if (cape === 'off') return 'OFF'
+   } catch {}
+   return undefined
+ }
+ 
++function launchEquipmentPreference(accountId: string, slot: 'head' | 'back', item: string, store?: ReadStore): boolean | undefined {
++  try {
++    const current = rawSlot((store ?? localStorage).getItem(key(accountId)), slot)
++    if (current === item) return true
++    if (current === 'off') return false
++  } catch {}
++  return undefined
++}
++
++export const launchCrownPreference = (accountId: string, store?: ReadStore) =>
++  launchEquipmentPreference(accountId, 'head', PURRLIX_CROWN_ID, store)
++
++export const launchBackpackPreference = (accountId: string, store?: ReadStore) =>
++  launchEquipmentPreference(accountId, 'back', PURRLIX_BACKPACK_ID, store)
++
+ export function writeLocalLook(accountId: string, look: LocalLook, store?: WriteStore): boolean {
+   try {
+     const target = store ?? localStorage
+     const storageKey = key(accountId)
+-    const old = rawCape(target.getItem?.(storageKey))
++    const old = target.getItem?.(storageKey)
++    const oldCape = rawSlot(old, 'cape')
++    const oldHead = rawSlot(old, 'head')
++    const oldBack = rawSlot(old, 'back')
+     const next = parseLocalLook(look)
+-    // Other cosmetic changes never implicitly unset an untouched in-game cape.
+-    if (!next.cape && (old === 'off' || capeIdOf(old))) next.cape = 'off'
++    // Preserve explicit unenquip choices, but leave untouched in-game options alone.
++    if (!next.cape && (oldCape === 'off' || capeIdOf(oldCape))) next.cape = 'off'
++    if (!next.head && (oldHead === 'off' || oldHead === PURRLIX_CROWN_ID)) next.head = 'off'
++    if (!next.back && (oldBack === 'off' || oldBack === PURRLIX_BACKPACK_ID)) next.back = 'off'
+     target.setItem(storageKey, JSON.stringify(next))
+     if (!store && typeof window !== 'undefined') window.dispatchEvent(new Event(LOCAL_WARDROBE_CHANGED))
+     return true
+diff --git a/src/lib/setupPurrlixClient.ts b/src/lib/setupPurrlixClient.ts
+index 5e47405..f0c66a1 100644
+--- a/src/lib/setupPurrlixClient.ts
++++ b/src/lib/setupPurrlixClient.ts
+@@ -2,32 +2,54 @@ import { createProfile } from '../ipc/commands'
+ import { hasTauri } from '../ipc/tauri'
+ import { selectBuildForPlay, selectInstalledBuildForPlay } from '../state/playBuild'
+ import { useProfiles } from '../state/profiles'
++import purrlixBundles from './purrlixFabricBundles.json'
+ 
+-export const PURRLIX_HUD_VERSION = '1.21.11'
+-export const PURRLIX_HUD_LOADER = '0.18.4'
++export const PURRLIX_FABRIC_BUNDLES = purrlixBundles
++export const PURRLIX_HUD_VERSION = PURRLIX_FABRIC_BUNDLES[0].minecraft
+ const CLIENT_PROFILE = 'Purrlix Client'
++type Bundle = (typeof PURRLIX_FABRIC_BUNDLES)[number]
+ 
+-let pending: ReturnType<typeof setup> | undefined
++let pending: { version: string; promise: ReturnType<typeof setup> } | undefined
+ 
+-async function setup() {
++// Match Fabric's stable SemVer names, not alphas or betas.
++function compatibleLoaderVersion(version: string | null | undefined, min: string): boolean {
++  const m = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/.exec(version ?? '')
++  if (!m) return false
++  const want = min.split('.').map(BigInt)
++  const have = m.slice(1).map(BigInt)
++  for (let i = 0; i < 3; i++) {
++    if (have[i] > want[i]) return true
++    if (have[i] < want[i]) return false
++  }
++  return true
++}
++
++async function setup({ minecraft, fabricLoader }: Bundle) {
+   if (!hasTauri()) throw new Error('Purrlix Client setup requires the desktop launcher.')
+   await useProfiles.getState().refresh()
+   const state = useProfiles.getState()
+   const existing = state.profiles.find((p) =>
+     (p.name === CLIENT_PROFILE || /^Purrlix Client \((?:[2-9]|[1-9][0-9]+)\)$/.test(p.name)) &&
+-    p.version === PURRLIX_HUD_VERSION && p.loader === 'fabric' &&
+-    p.loader_version === PURRLIX_HUD_LOADER && !state.guarded.includes(p.name),
++    p.version === minecraft && p.loader === 'fabric' &&
++    compatibleLoaderVersion(p.loader_version, fabricLoader) && !state.guarded.includes(p.name),
+   )
+   const occupied = new Set(state.profiles.map((p) => p.name.toLowerCase()))
+   let name = CLIENT_PROFILE
+   for (let n = 2; occupied.has(name.toLowerCase()); n++) name = CLIENT_PROFILE + ' (' + n + ')'
+-  const profile = existing ?? await createProfile(name, PURRLIX_HUD_VERSION, true, 'fabric', null, PURRLIX_HUD_LOADER)
++  const profile = existing ?? await createProfile(name, minecraft, true, 'fabric', null, fabricLoader)
+   if (existing) selectBuildForPlay(profile.name)
+   else selectInstalledBuildForPlay(profile)
+   return profile
+ }
+ 
+ /** Disallow duplicate profile creation when a setup button is re-entered during IPC. */
+-export function setupPurrlixClient() {
+-  return pending ??= setup().finally(() => { pending = undefined })
++export function setupPurrlixClient(version = PURRLIX_HUD_VERSION) {
++  const bundle = PURRLIX_FABRIC_BUNDLES.find((c) => c.minecraft === version)
++  if (!bundle) return Promise.reject(new Error('No verified Purrlix HUD build exists for Minecraft ' + version + '.'))
++  if (pending) return pending.version === version
++    ? pending.promise
++    : Promise.reject(new Error('Another Purrlix Client build is being set up.'))
++  const promise = setup(bundle).finally(() => { pending = undefined })
++  pending = { version, promise }
++  return promise
+ }
+diff --git a/src/screens/PurrlixHud.tsx b/src/screens/PurrlixHud.tsx
+index 42bff02..60b3c91 100644
+--- a/src/screens/PurrlixHud.tsx
++++ b/src/screens/PurrlixHud.tsx
+@@ -2,12 +2,14 @@ import { useRef, useState } from 'react'
+ import { Icon } from '../components/Icon'
+ import { PurrlixPerformance } from '../components/PurrlixPerformance'
+ import { hasTauri } from '../ipc/tauri'
+-import { PURRLIX_HUD_LOADER, PURRLIX_HUD_VERSION, setupPurrlixClient } from '../lib/setupPurrlixClient'
++import { PURRLIX_FABRIC_BUNDLES, PURRLIX_HUD_VERSION, setupPurrlixClient } from '../lib/setupPurrlixClient'
+ import { setScreen, showToast } from '../state/ui'
+ import '../styles/pixel/purrlix-tools.css'
+ 
+ export function PurrlixHud() {
+   const [busy, setBusy] = useState(false)
++  const [minecraft, setMinecraft] = useState(PURRLIX_HUD_VERSION)
++  const bundle = PURRLIX_FABRIC_BUNDLES.find((c) => c.minecraft === minecraft) ?? PURRLIX_FABRIC_BUNDLES[0]
+   const locking = useRef(false)
+ 
+   async function setup() {
+@@ -16,9 +18,9 @@ export function PurrlixHud() {
+     locking.current = true
+     setBusy(true)
+     try {
+-      await setupPurrlixClient()
++      await setupPurrlixClient(bundle.minecraft)
+       setScreen('play')
+-      showToast('Purrlix Client selected. Click Play to set up the HUD and local capes automatically.', 'ok')
++      showToast('Purrlix Client ' + bundle.minecraft + ' selected. Play to attach the HUD and local capes.', 'ok')
+     } catch {
+       showToast('Could not set up Purrlix Client. Try again or select a compatible Fabric build.', 'error')
+     } finally {
+@@ -52,7 +54,18 @@ export function PurrlixHud() {
+             <li>Click <strong>Play</strong> on Home. The launcher adds the HUD mod automatically on supported builds.</li>
+             <li>Enter a world, then press <kbd>Right Shift</kbd> to change your HUD controls.</li>
+           </ol>
+-          <p>Minecraft Java {PURRLIX_HUD_VERSION} · Fabric Loader {PURRLIX_HUD_LOADER} or newer · Java 21 or newer</p>
++          <p>Verified Minecraft versions: {PURRLIX_FABRIC_BUNDLES.map((c) => c.minecraft).join(', ')}.</p>
++          <p>Other versions can launch normally, but the launcher does not add a HUD JAR to them.</p>
++          <div className="purrlix-hud-actions">
++            {PURRLIX_FABRIC_BUNDLES.length > 1 && <label>
++              Minecraft version{' '}
++              <select aria-label="Minecraft version for Purrlix HUD" value={bundle.minecraft} disabled={busy}
++                onChange={(e) => setMinecraft(e.target.value)}>
++                {PURRLIX_FABRIC_BUNDLES.map((c) => <option key={c.minecraft} value={c.minecraft}>{c.minecraft}</option>)}
++              </select>
++            </label>}
++            <small>Fabric Loader {bundle.fabricLoader}+ · Java {bundle.java}+</small>
++          </div>
+           <div className="purrlix-hud-actions">
+             <button type="button" className="btn md primary" disabled={busy} onClick={() => void setup()}>
+               {busy ? 'Setting up…' : 'Set up Purrlix Client'}
+diff --git a/src-tauri/src/engine/game/pipeline/mod.rs b/src-tauri/src/engine/game/pipeline/mod.rs
+index af3d024..6150cac 100644
+--- a/src-tauri/src/engine/game/pipeline/mod.rs
++++ b/src-tauri/src/engine/game/pipeline/mod.rs
+@@ -514,9 +514,21 @@ pub(crate) struct LaunchAsk {
+ 
+ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) -> Result<String, String> {
+     let LaunchAsk { version_id, nick, with_fabric, ram_mb, profile, auth: auth_source, quick } = ask;
+-    let purrlix_cape = match &auth_source {
+-        AuthSource::Account(Some(auth)) => super::purrlix_client::wardrobe_cape_arg(auth.purrlix_cape.as_deref()),
+-        _ => None,
++    let (purrlix_cape, purrlix_crown, purrlix_backpack) = match &auth_source {
++        AuthSource::Account(Some(auth)) => (
++            super::purrlix_client::wardrobe_cape_arg(auth.purrlix_cape.as_deref()),
++            auth.purrlix_crown.map(|on| if on {
++                "-Dpurrlix.wardrobe.crown=true"
++            } else {
++                "-Dpurrlix.wardrobe.crown=false"
++            }),
++            auth.purrlix_backpack.map(|on| if on {
++                "-Dpurrlix.wardrobe.backpack=true"
++            } else {
++                "-Dpurrlix.wardrobe.backpack=false"
++            }),
++        ),
++        _ => (None, None, None),
+     };
+     check_cancel()?;
+     let _slot = match claim_profile_start(&profile, || emit(&app, "files", 2.0, "Останавливаем прошлый запуск этой сборки…")).await {
+@@ -564,10 +576,15 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+     // the descriptor is a file in the profile folder: it is honoured only for
+     // a build the core itself installed from the catalogue
+     let pack = trusted_pack_launch_spec(&profile);
+-    let purrlix_local_mods = pack.is_none()
++    let purrlix_mutable_profile = pack.is_none()
+         && !catalog_pack_settings(&settings)
++        && settings["authorLocked"].as_bool() != Some(true);
++    let purrlix_local_mods = purrlix_mutable_profile
+         && loader_id == "fabric"
+-        && (version_id == super::purrlix_client::GAME_VERSION || game_version == super::purrlix_client::GAME_VERSION);
++        && (version_id == "latest"
++            || game_version == "latest"
++            || super::purrlix_client::has_bundle(&version_id)
++            || super::purrlix_client::has_bundle(&game_version));
+     // The network checks of this launch start now and run next to the install; each is awaited
+     // where its answer is needed. A refusal from the access check still stops the launch.
+     let mut pre = Preflight::start(&profile, &settings, pack.as_ref(), &auth_source.expected_yggdrasil(), &loader_id, purrlix_local_mods);
+@@ -713,20 +730,28 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+     // Bundled Purrlix Client is local-only. This is the actual Play path, after
+     // the loader is resolved and the final existing mod set is available.
+     let mut bundled_purrlix_ready = false;
+-    if purrlix_local_mods && super::purrlix_client::compatible(
+-            ready.v["id"].as_str().unwrap_or(&game_version),
++    let resolved_game = ready.v["id"].as_str().unwrap_or(&game_version);
++    let resolved_bundle = if purrlix_local_mods {
++        super::purrlix_client::compatible_bundle(
++            resolved_game,
+             &loader_id,
+             &ready.main_class,
+             &ready.classpath,
+             java_major,
+         )
+-    {
++    } else {
++        None
++    };
++    if purrlix_local_mods && resolved_bundle.is_none() {
++        warn(&app, "Purrlix HUD not installed: this build's resolved Minecraft, Fabric Loader, or Java version is not supported.");
++    }
++    if let Some(bundle) = resolved_bundle {
+         let dir = game_dir.clone();
+         let setup = spawn_blocking_held(move |stop| {
+             if stop.as_ref().is_some_and(|flag| flag.cancelled()) {
+                 None
+             } else {
+-                Some(super::purrlix_client::ensure(&dir))
++                Some(super::purrlix_client::ensure(&dir, bundle))
+             }
+         }).await;
+         match setup {
+@@ -740,6 +765,34 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+             Err(e) => warn(&app, &format!("Purrlix HUD setup could not finish: {e}")),
+             _ => {}
+         }
++    } else if purrlix_mutable_profile
++        && (!super::purrlix_client::has_bundle(resolved_game)
++            || loader_id != "fabric"
++            || (purrlix_local_mods && java_major.is_some()))
++    {
++        // An existing profile can switch Minecraft/loader without changing
++        // folders. Back up our exact old JAR, never custom or disabled mods.
++        let dir = game_dir.clone();
++        let quarantine = spawn_blocking_held(move |stop| {
++            if stop.as_ref().is_some_and(|flag| flag.cancelled()) {
++                None
++            } else {
++                Some(super::purrlix_client::quarantine_incompatible(&dir))
++            }
++        }).await;
++        match quarantine {
++            Ok(Some(Ok(report))) => {
++                if report.removed != 0 {
++                    warn(&app, "Purrlix HUD is not supported on this build's current runtime. Its previous launcher JAR was backed up in the mods folder.");
++                }
++                if report.retained != 0 {
++                    warn(&app, "A possible Purrlix JAR could not be safely backed up and was left untouched. Check your mods if Minecraft fails to start.");
++                }
++            }
++            Ok(Some(Err(e))) => warn(&app, &format!("Could not check for an old Purrlix HUD JAR: {e}")),
++            Err(e) => warn(&app, &format!("Purrlix HUD compatibility check could not finish: {e}")),
++            _ => {}
++        }
+     }
+     check_cancel()?;
+     let mut args = jvm_args(&ArgsInput {
+@@ -764,8 +817,8 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+         platform: &platform,
+     });
+     if bundled_purrlix_ready {
+-        if let Some(cape) = purrlix_cape {
+-            args.insert(1, cape.into());
++        for arg in [purrlix_cape, purrlix_crown, purrlix_backpack].into_iter().flatten() {
++            args.insert(1, arg.into());
+         }
+     }
+     // Токен для мода — узкий, из /launcher/mod-session; нет его — мод без входа.
+diff --git a/src-tauri/src/engine/game/purrlix_client.rs b/src-tauri/src/engine/game/purrlix_client.rs
+index 8cd1a2d..769ef69 100644
+--- a/src-tauri/src/engine/game/purrlix_client.rs
++++ b/src-tauri/src/engine/game/purrlix_client.rs
+@@ -7,17 +7,61 @@ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicU64, Ordering};
+ use zip::{result::ZipError, ZipArchive};
+ 
+-pub(super) const GAME_VERSION: &str = "1.21.11";
+-const JAR: &[u8] = include_bytes!("../../../resources/Purrlix-Client-Fabric-1.21.11.jar");
+-const NAME: &str = "Purrlix-Client-Fabric-1.21.11.jar";
++// UI metadata is in src/lib/purrlixFabricBundles.json. The test below
++// requires one explicit, exact manifest entry per embedded and verified JAR.
++pub(super) struct Bundle {
++    minecraft: &'static str,
++    fabric_loader: &'static str,
++    java: u32,
++    filename: &'static str,
++    bytes: &'static [u8],
++}
++
++macro_rules! bundle {
++    ($minecraft:literal, $loader:literal, $java:literal) => {
++        Bundle {
++            minecraft: $minecraft,
++            fabric_loader: $loader,
++            java: $java,
++            filename: concat!("Purrlix-Client-Fabric-", $minecraft, ".jar"),
++            bytes: include_bytes!(concat!("../../../resources/Purrlix-Client-Fabric-", $minecraft, ".jar")),
++        }
++    };
++}
++
++const BUNDLES: &[Bundle] = &[
++    bundle!("1.21.11", "0.18.4", 21),
++    bundle!("1.21.10", "0.18.4", 21),
++    bundle!("1.21.9", "0.18.4", 21),
++    bundle!("1.21.8", "0.18.4", 21),
++    bundle!("1.21.7", "0.18.4", 21),
++    bundle!("1.21.6", "0.18.4", 21),
++    bundle!("1.21.5", "0.18.4", 21),
++    bundle!("1.21.4", "0.18.4", 21),
++    bundle!("1.21.3", "0.18.4", 21),
++    bundle!("1.21.2", "0.18.4", 21),
++    bundle!("1.21.1", "0.18.4", 21),
++    bundle!("1.21", "0.18.4", 21),
++];
++
++fn bundle_for(minecraft: &str) -> Option<&'static Bundle> {
++    BUNDLES.iter().find(|bundle| bundle.minecraft == minecraft)
++}
++
++pub(super) fn has_bundle(minecraft: &str) -> bool {
++    bundle_for(minecraft).is_some()
++}
++
+ const OLD_NAME: &str = "Purrlix-Splash-Fabric-1.21.11.jar";
+ const ID: &str = "purrlix_splash";
+ const OLD_LEN: u64 = 316080;
+ const OLD_HASH: &str = "080b48bf7d5d863078e30930f9a389b640ae19377002fd051d455fb54a386a6f";
+ // Known previous Windows bundles, including the separately shared logo update.
+-const PREVIOUS_CLIENTS: [(u64, &str); 2] = [
++const PREVIOUS_CLIENTS: [(u64, &str); 3] = [
+     (328381, "3c9b2849b0e46a429aeadecb432bb29c33fb25ca095534ccb58658a465ecad37"),
+     (331595, "0920a831660e5dbd657fa295e845e09b20bf98b147773745a8b4637ad0be095c"),
++    (361117, "e416af77f146b15e51e743db002282161c46b35c95393ba2759825cce0234191"), // Dashboard v1.3.0
++
+ ];
+ pub(super) fn wardrobe_cape_arg(cape: Option<&str>) -> Option<&'static str> {
+     match cape {
+@@ -39,35 +83,35 @@ pub(super) enum Setup {
+     Conflict { reason: &'static str, file: String },
+ }
+ 
+-pub(super) fn compatible(
++pub(super) fn compatible_bundle(
+     game_version: &str,
+     loader: &str,
+     main_class: &str,
+     classpath: &[PathBuf],
+     java: Option<u32>,
+-) -> bool {
+-    if game_version != GAME_VERSION
+-        || loader != "fabric"
+-        || java.is_none_or(|v| v < 21)
++) -> Option<&'static Bundle> {
++    let bundle = bundle_for(game_version)?;
++    if loader != "fabric"
++        || java.is_none_or(|v| v < bundle.java)
+         || main_class != "net.fabricmc.loader.impl.launch.knot.KnotClient"
+     {
+-        return false;
+-    }
+-    let minimum = semver::Version::new(0, 18, 4);
+-    classpath.iter().any(|p| {
+-        let Some(version) = p
+-            .parent()
+-            .and_then(Path::file_name)
+-            .and_then(|v| v.to_str())
+-        else {
+-            return false;
+-        };
+-        p.file_name().and_then(|f| f.to_str())
++        return None;
++    }
++    let minimum = semver::Version::parse(bundle.fabric_loader).ok()?;
++    let mut actual = classpath.iter().filter_map(|p| {
++        let version = p.parent()?.file_name()?.to_str()?;
++        (p.file_name().and_then(|f| f.to_str())
+             == Some(format!("fabric-loader-{version}.jar").as_str())
+-            && p.parent()
+-                .is_some_and(|q| q.ends_with(Path::new("net/fabricmc/fabric-loader").join(version)))
+-            && semver::Version::parse(version).is_ok_and(|v| v >= minimum && v.pre.is_empty())
+-    })
++            && p.parent().is_some_and(|q| {
++                q.ends_with(Path::new("net/fabricmc/fabric-loader").join(version))
++            }))
++        .then_some(version)
++    });
++    let actual_version = semver::Version::parse(actual.next()?).ok()?;
++    // The JVM uses the first matching classpath entry. Do not guess which
++    // loader is active when a profile unexpectedly supplied more than one.
++    (actual.next().is_none() && actual_version >= minimum && actual_version.pre.is_empty())
++        .then_some(bundle)
+ }
+ 
+ #[derive(Default)]
+@@ -189,11 +233,121 @@ impl Drop for Staged {
+     }
+ }
+ 
+-pub(super) fn ensure(game_dir: &Path) -> Result<Setup, String> {
+-    ensure_with(game_dir, JAR, OLD_LEN, OLD_HASH)
++fn owned_clients() -> impl Iterator<Item = (u64, &'static str)> {
++    static EMBEDDED: std::sync::OnceLock<Vec<(u64, String)>> = std::sync::OnceLock::new();
++    let hashes = EMBEDDED.get_or_init(|| BUNDLES.iter().map(|bundle| {
++        (bundle.bytes.len() as u64, format!("{:x}", Sha256::digest(bundle.bytes)))
++    }).collect());
++    PREVIOUS_CLIENTS.into_iter().chain(hashes.iter().map(|(len, hash)| (*len, hash.as_str())))
++}
++
++fn reserved_filename(name: &str) -> bool {
++    BUNDLES.iter().any(|known| name.eq_ignore_ascii_case(known.filename))
++        || name.eq_ignore_ascii_case(OLD_NAME)
++}
++
++/// No user-selected JAR or symlink can be removed by a best-effort migration:
++/// the exact owned bytes must still match both the source and its hard-link
++/// backup immediately before removal. The existing backup must agree too.
++fn backup_known(path: &Path, len: u64, hash: &str, versioned: bool) -> Result<PathBuf, String> {
++    let fs_error = |e: io::Error| e.to_string();
++    if !matches_bytes(path, len, hash).map_err(fs_error)? {
++        return Err("the old Purrlix JAR changed during setup; it was left where it was".into());
++    }
++    let name = path.file_name().ok_or("Purrlix JAR has no filename")?.to_string_lossy();
++    let backup = if versioned {
++        path.with_file_name(format!("{name}.{}.purrlix-backup", &hash[..12]))
++    } else {
++        path.with_file_name(format!("{name}.purrlix-backup"))
++    };
++    match fs::hard_link(path, &backup) {
++        Ok(()) => {}
++        Err(e) if e.kind() == io::ErrorKind::AlreadyExists
++            && matches_bytes(&backup, len, hash).map_err(fs_error)? => {}
++        Err(e) => return Err(fs_error(e)),
++    }
++    if !matches_bytes(&backup, len, hash).map_err(fs_error)?
++        || !matches_bytes(path, len, hash).map_err(fs_error)?
++    {
++        return Err("the old Purrlix JAR changed during setup; it was not removed".into());
++    }
++    fs::remove_file(path).map_err(fs_error)?;
++    Ok(backup)
++}
++
++#[derive(Default)]
++pub(super) struct Quarantine {
++    pub(super) removed: usize,
++    pub(super) retained: usize,
+ }
+ 
+-fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Result<Setup, String> {
++/// The instance moved to a game version/loader with no eligible bundle.
++/// Prevent a known stale launcher JAR from crashing Fabric on startup. Never
++/// create a mods directory here, follow symlinks, or touch disabled/custom JARs.
++pub(super) fn quarantine_incompatible(game_dir: &Path) -> Result<Quarantine, String> {
++    let mods = game_dir.join("mods");
++    let fs_error = |e: io::Error| e.to_string();
++    let mut report = Quarantine::default();
++    for dir in [game_dir, &mods] {
++        match fs::symlink_metadata(dir) {
++            Ok(m) if m.file_type().is_dir() => {}
++            Ok(_) => return Err("profile or mods folder is not a regular directory".into()),
++            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(report),
++            Err(e) => return Err(fs_error(e)),
++        }
++    }
++    let signatures: Vec<_> = std::iter::once((OLD_LEN, OLD_HASH, false))
++        .chain(owned_clients().map(|(len, hash)| (len, hash, true)))
++        .collect();
++    for entry in fs::read_dir(&mods).map_err(fs_error)? {
++        let entry = entry.map_err(fs_error)?;
++        let name = entry.file_name().to_string_lossy().into_owned();
++        let normalized = name.to_ascii_lowercase();
++        if normalized.starts_with('.') || !normalized.ends_with(".jar") {
++            continue;
++        }
++        let path = entry.path();
++        let size = match fs::symlink_metadata(&path) {
++            Ok(meta) if meta.file_type().is_file() => meta.len(),
++            _ => {
++                report.retained += usize::from(reserved_filename(&name));
++                continue;
++            }
++        };
++        let mut known = None;
++        let mut uncertain = reserved_filename(&name);
++        for &(len, hash, versioned) in &signatures {
++            if len != size {
++                continue;
++            }
++            match matches_bytes(&path, len, hash) {
++                Ok(true) => {
++                    known = Some((len, hash, versioned));
++                    break;
++                }
++                Ok(false) => {}
++                Err(_) => uncertain = true,
++            }
++        }
++        if let Some((len, hash, versioned)) = known {
++            if backup_known(&path, len, hash, versioned).is_ok() {
++                report.removed += 1;
++            } else {
++                report.retained += 1;
++            }
++        } else {
++            report.retained += usize::from(uncertain);
++        }
++    }
++    Ok(report)
++}
++
++pub(super) fn ensure(game_dir: &Path, bundle: &'static Bundle) -> Result<Setup, String> {
++    ensure_with(game_dir, bundle, OLD_LEN, OLD_HASH)
++}
++
++fn ensure_with(game_dir: &Path, bundle: &Bundle, old_len: u64, old_hash: &str) -> Result<Setup, String> {
++    let jar = bundle.bytes;
+     let mods = game_dir.join("mods");
+     let fs_error = |e: io::Error| e.to_string();
+     for dir in [game_dir, &mods] {
+@@ -223,7 +377,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+             continue;
+         }
+         let bare = normalized.strip_suffix(".disabled").unwrap_or(&normalized);
+-        let reserved = bare.eq_ignore_ascii_case(NAME) || bare.eq_ignore_ascii_case(OLD_NAME);
++        let reserved = reserved_filename(bare);
+         let conflict = |reason| Setup::Conflict {
+             reason,
+             file: name.clone(),
+@@ -273,7 +427,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+                 if matches_bytes(&path, old_len, old_hash).map_err(fs_error)? {
+                     previous = Some((old_len, old_hash, false));
+                 } else {
+-                    for (len, hash) in PREVIOUS_CLIENTS {
++                    for (len, hash) in owned_clients() {
+                         if matches_bytes(&path, len, hash).map_err(fs_error)? {
+                             previous = Some((len, hash, true));
+                             break;
+@@ -298,7 +452,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+     if current == 1 && old.is_none() {
+         return Ok(Setup::AlreadyPresent);
+     }
+-    let target = mods.join(NAME);
++    let target = mods.join(bundle.filename);
+     let staged = if current == 0 {
+         let (staged, mut file) = Staged::new(&mods).map_err(fs_error)?;
+         file.write_all(jar)
+@@ -311,29 +465,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+     // Keep the old bits in a non-loadable backup. If a prior attempt already
+     // wrote one, its full hash must match before it can be reused.
+     let old_backup = if let Some((old, len, hash, versioned)) = &old {
+-        if !matches_bytes(old, *len, hash).map_err(fs_error)? {
+-            return Err("the old splash changed during setup; it was left where it was".into());
+-        }
+-        let name = old.file_name().unwrap().to_string_lossy();
+-        let backup = if *versioned {
+-            old.with_file_name(format!("{name}.{}.purrlix-backup", &hash[..12]))
+-        } else {
+-            old.with_file_name(format!("{name}.purrlix-backup"))
+-        };
+-        match fs::hard_link(old, &backup) {
+-            Ok(()) => {}
+-            Err(e)
+-                if e.kind() == io::ErrorKind::AlreadyExists
+-                    && matches_bytes(&backup, *len, hash).map_err(fs_error)? => {}
+-            Err(e) => return Err(fs_error(e)),
+-        }
+-        if !matches_bytes(&backup, *len, hash).map_err(fs_error)?
+-            || !matches_bytes(old, *len, hash).map_err(fs_error)?
+-        {
+-            return Err("the old splash changed during setup; it was not removed".into());
+-        }
+-        fs::remove_file(old).map_err(fs_error)?;
+-        Some(backup)
++        Some(backup_known(old, *len, hash, *versioned)?)
+     } else {
+         None
+     };
+@@ -359,6 +491,14 @@ mod tests {
+     use super::*;
+     use zip::write::SimpleFileOptions;
+ 
++    const DEFAULT: &Bundle = &BUNDLES[0];
++    const NAME: &str = DEFAULT.filename;
++    const JAR: &[u8] = DEFAULT.bytes;
++
++    fn compatible(game: &str, loader: &str, main: &str, classpath: &[PathBuf], java: Option<u32>) -> bool {
++        compatible_bundle(game, loader, main, classpath, java).is_some()
++    }
++
+     struct Instance(PathBuf);
+     impl Instance {
+         fn new() -> Self {
+@@ -401,6 +541,13 @@ mod tests {
+         zip.finish().unwrap().into_inner()
+     }
+ 
++    #[test]
++    fn previous_dashboard_is_still_recognized_as_a_managed_jar() {
++        assert!(owned_clients().any(|known| known == (
++            361117, "e416af77f146b15e51e743db002282161c46b35c95393ba2759825cce0234191"
++        )));
++    }
++
+     #[test]
+     fn supports_only_correct_game_runtime_and_resolved_loader() {
+         let main = "net.fabricmc.loader.impl.launch.knot.KnotClient";
+@@ -452,7 +599,7 @@ mod tests {
+             None
+         ));
+         assert!(!compatible(
+-            "1.21.4",
++            "1.21.11-not-verified",
+             "fabric",
+             main,
+             &loader("0.18.4"),
+@@ -486,6 +633,100 @@ mod tests {
+             &[PathBuf::from("imposter/0.18.4/fabric-loader-0.18.4.jar")],
+             Some(21)
+         ));
++        let ambiguous = [loader("0.18.3"), loader("0.18.4")].concat();
++        assert!(!compatible("1.21.11", "fabric", main, &ambiguous, Some(21)));
++    }
++
++    #[test]
++    fn every_visible_row_matches_an_exact_embedded_jar_and_runtime() {
++        let ui: serde_json::Value = serde_json::from_str(include_str!(
++            "../../../../src/lib/purrlixFabricBundles.json"
++        )).unwrap();
++        let rows = ui.as_array().unwrap();
++        assert_eq!(rows.len(), BUNDLES.len());
++        assert!(!rows.is_empty());
++        let mut seen = std::collections::HashSet::new();
++        for (row, bundle) in rows.iter().zip(BUNDLES) {
++            assert_eq!(row["minecraft"].as_str(), Some(bundle.minecraft));
++            assert_eq!(row["fabricLoader"].as_str(), Some(bundle.fabric_loader));
++            assert_eq!(row["java"].as_u64(), Some(u64::from(bundle.java)));
++            assert!(seen.insert(bundle.minecraft));
++            let mut zip = ZipArchive::new(Cursor::new(bundle.bytes)).unwrap();
++            let mut metadata = String::new();
++            zip.by_name("fabric.mod.json").unwrap().read_to_string(&mut metadata).unwrap();
++            let meta: serde_json::Value = serde_json::from_str(&metadata).unwrap();
++            assert_eq!(meta["id"].as_str(), Some(ID));
++            assert_eq!(meta["environment"].as_str(), Some("client"));
++            assert_eq!(meta["depends"]["minecraft"].as_str(), Some(bundle.minecraft));
++            assert_eq!(meta["depends"]["fabricloader"], format!(">={}", bundle.fabric_loader));
++            assert_eq!(meta["depends"]["java"], format!(">={}", bundle.java));
++        }
++        for invalid in ["0.0.0", "", "1.21.11-pre1", "1.21.11+not-this-build"] {
++            assert!(!has_bundle(invalid));
++        }
++    }
++
++    #[test]
++    fn every_real_variant_attaches_only_to_its_target_and_can_switch_versions() {
++        let main = "net.fabricmc.loader.impl.launch.knot.KnotClient";
++        for target in BUNDLES {
++            let version = target.fabric_loader;
++            let libraries = [PathBuf::from(format!(
++                "game/libraries/net/fabricmc/fabric-loader/{version}/fabric-loader-{version}.jar"
++            ))];
++            let bundle = compatible_bundle(target.minecraft, "fabric", main, &libraries, Some(target.java)).unwrap();
++            assert_eq!(bundle.filename, target.filename);
++            assert!(compatible_bundle(target.minecraft, "fabric", main, &libraries, Some(target.java - 1)).is_none());
++            assert!(compatible_bundle(target.minecraft, "forge", main, &libraries, Some(target.java)).is_none());
++            let fresh = Instance::new();
++            assert_eq!(ensure(&fresh.0, bundle).unwrap(), Setup::Installed);
++            assert_eq!(fresh.read(bundle.filename), bundle.bytes);
++            for previous in BUNDLES.iter().filter(|p| p.minecraft != target.minecraft) {
++                let instance = Instance::new();
++                instance.write(previous.filename, previous.bytes);
++                assert_eq!(ensure(&instance.0, bundle).unwrap(), Setup::Upgraded);
++                let hash = format!("{:x}", Sha256::digest(previous.bytes));
++                assert!(!instance.file(previous.filename).exists());
++                assert_eq!(instance.read(bundle.filename), bundle.bytes);
++                assert_eq!(instance.read(&format!("{}.{}.purrlix-backup", previous.filename, &hash[..12])), previous.bytes);
++            }
++        }
++    }
++
++    #[test]
++    fn unsupported_version_backs_up_only_known_enabled_bytes_and_never_injects() {
++        let instance = Instance::new();
++        let custom = fixture(br#"{"id":"purrlix_splash","version":"custom"}"#, None);
++        instance.write("renamed-release.jar", JAR);
++        instance.write("leave-this.jar.disabled", JAR);
++        instance.write("my-custom.jar", &custom);
++        let unknown = Instance::new();
++        unknown.write(NAME, &custom);
++        assert!(!has_bundle("1.21.11-not-verified"));
++        let report = quarantine_incompatible(&instance.0).unwrap();
++        assert_eq!((report.removed, report.retained), (1, 0));
++        let hash = format!("{:x}", Sha256::digest(JAR));
++        assert_eq!(instance.read(&format!("renamed-release.jar.{}.purrlix-backup", &hash[..12])), JAR);
++        assert_eq!(instance.read("leave-this.jar.disabled"), JAR);
++        assert_eq!(instance.read("my-custom.jar"), custom);
++        assert!(!instance.file(NAME).exists());
++        assert!(!instance.file("renamed-release.jar").exists());
++        let unsafe_name = quarantine_incompatible(&unknown.0).unwrap();
++        assert_eq!((unsafe_name.removed, unsafe_name.retained), (0, 1));
++        assert_eq!(unknown.read(NAME), custom);
++    }
++
++    #[test]
++    fn quarantine_collision_keeps_both_the_original_and_existing_backup() {
++        let instance = Instance::new();
++        instance.write(NAME, JAR);
++        let hash = format!("{:x}", Sha256::digest(JAR));
++        let backup = format!("{NAME}.{}.purrlix-backup", &hash[..12]);
++        instance.write(&backup, b"user file");
++        let report = quarantine_incompatible(&instance.0).unwrap();
++        assert_eq!((report.removed, report.retained), (0, 1));
++        assert_eq!(instance.read(NAME), JAR);
++        assert_eq!(instance.read(&backup), b"user file");
+     }
+ 
+     #[test]
+@@ -493,13 +734,13 @@ mod tests {
+         let instance = Instance::new();
+         let sodium = fixture(br#"{"id":"sodium"}"#, None);
+         instance.write("sodium.jar", &sodium);
+-        assert_eq!(ensure(&instance.0).unwrap(), Setup::Installed);
++        assert_eq!(ensure(&instance.0, DEFAULT).unwrap(), Setup::Installed);
+         let actual = instance.read(NAME);
+         assert_eq!(actual, JAR);
+         assert_eq!(instance.read("sodium.jar"), sodium);
+         let ids = identity_of(&instance.file(NAME)).unwrap();
+         assert!(ids.purrlix && !ids.millida);
+-        assert_eq!(ensure(&instance.0).unwrap(), Setup::AlreadyPresent);
++        assert_eq!(ensure(&instance.0, DEFAULT).unwrap(), Setup::AlreadyPresent);
+         assert_eq!(fs::read_dir(instance.0.join("mods")).unwrap().count(), 2);
+     }
+ 
+@@ -516,7 +757,7 @@ mod tests {
+         let instance = Instance::new();
+         let renamed = "my-hud.jar.disabled";
+         instance.write(renamed, JAR);
+-        assert_eq!(ensure(&instance.0).unwrap(), Setup::Disabled);
++        assert_eq!(ensure(&instance.0, DEFAULT).unwrap(), Setup::Disabled);
+         assert_eq!(instance.read(renamed), JAR);
+         assert!(!instance.file(NAME).exists());
+     }
+@@ -528,14 +769,14 @@ mod tests {
+         let hash = format!("{:x}", Sha256::digest(&old));
+         instance.write(OLD_NAME, &old);
+         assert_eq!(
+-            ensure_with(&instance.0, JAR, old.len() as u64, &hash).unwrap(),
++            ensure_with(&instance.0, DEFAULT, old.len() as u64, &hash).unwrap(),
+             Setup::Upgraded
+         );
+         assert!(!instance.file(OLD_NAME).exists());
+         assert_eq!(instance.read(&format!("{OLD_NAME}.purrlix-backup")), old);
+         assert_eq!(instance.read(NAME), JAR);
+         assert_eq!(
+-            ensure_with(&instance.0, JAR, old.len() as u64, &hash).unwrap(),
++            ensure_with(&instance.0, DEFAULT, old.len() as u64, &hash).unwrap(),
+             Setup::AlreadyPresent
+         );
+     }
+@@ -548,7 +789,7 @@ mod tests {
+         let backup = format!("{OLD_NAME}.purrlix-backup");
+         instance.write(OLD_NAME, &old);
+         instance.write(&backup, b"not ours");
+-        assert!(ensure_with(&instance.0, JAR, old.len() as u64, &hash).is_err());
++        assert!(ensure_with(&instance.0, DEFAULT, old.len() as u64, &hash).is_err());
+         assert_eq!(instance.read(OLD_NAME), old);
+         assert_eq!(instance.read(&backup), b"not ours");
+         assert!(!instance.file(NAME).exists());
+@@ -569,7 +810,7 @@ mod tests {
+             let instance = Instance::new();
+             instance.write(name, content);
+             assert!(matches!(
+-                ensure(&instance.0).unwrap(),
++                ensure(&instance.0, DEFAULT).unwrap(),
+                 Setup::Conflict { .. }
+             ));
+             assert_eq!(instance.read(name), content);
+@@ -588,7 +829,7 @@ mod tests {
+             let instance = Instance::new();
+             instance.write("different-name.jar", bytes);
+             assert!(
+-                matches!(ensure(&instance.0).unwrap(), Setup::Conflict { reason, .. } if reason.starts_with("Millida"))
++                matches!(ensure(&instance.0, DEFAULT).unwrap(), Setup::Conflict { reason, .. } if reason.starts_with("Millida"))
+             );
+             assert_eq!(instance.read("different-name.jar"), *bytes);
+             assert!(!instance.file(NAME).exists());
+@@ -603,7 +844,7 @@ mod tests {
+         let disabled = format!("{OLD_NAME}.disabled");
+         instance.write(&disabled, &old);
+         assert_eq!(
+-            ensure_with(&instance.0, JAR, old.len() as u64, &hash).unwrap(),
++            ensure_with(&instance.0, DEFAULT, old.len() as u64, &hash).unwrap(),
+             Setup::Disabled
+         );
+         assert_eq!(instance.read(&disabled), old);
+@@ -618,14 +859,17 @@ mod tests {
+         other.write(NAME, JAR);
+         std::os::unix::fs::symlink(other.file(NAME), instance.file("linked.jar")).unwrap();
+         assert!(matches!(
+-            ensure(&instance.0).unwrap(),
++            ensure(&instance.0, DEFAULT).unwrap(),
+             Setup::Conflict { .. }
+         ));
+         assert_eq!(other.read(NAME), JAR);
++        assert_eq!(quarantine_incompatible(&instance.0).unwrap().removed, 0);
++        assert!(fs::symlink_metadata(instance.file("linked.jar")).unwrap().file_type().is_symlink());
+         fs::remove_file(instance.file("linked.jar")).unwrap();
+         fs::remove_dir(instance.0.join("mods")).unwrap();
+         std::os::unix::fs::symlink(other.0.join("mods"), instance.0.join("mods")).unwrap();
+-        assert!(ensure(&instance.0).is_err());
++        assert!(ensure(&instance.0, DEFAULT).is_err());
++        assert!(quarantine_incompatible(&instance.0).is_err());
+         assert_eq!(other.read(NAME), JAR);
+     }
+ }
+diff --git a/src-tauri/src/engine/mod.rs b/src-tauri/src/engine/mod.rs
+index 98b1547..54c02e8 100644
+--- a/src-tauri/src/engine/mod.rs
++++ b/src-tauri/src/engine/mod.rs
+@@ -27,6 +27,8 @@ pub struct AuthArgs {
+     pub kind: Option<String>,
+     /// Account wardrobe choice for the bundled client, never sent to an auth service.
+     pub purrlix_cape: Option<String>,
++    pub purrlix_crown: Option<bool>,
++    pub purrlix_backpack: Option<bool>,
+     pub account_id: Option<String>,
+     pub uuid: Option<String>,
+     pub xuid: Option<String>,
