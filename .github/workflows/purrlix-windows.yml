@@ -142,7 +142,7 @@ jobs:
               'Minecraft Java and a Minecraft account are not bundled.',
             'Open Client > Install Splash Fix JAR and select your own verified 0.2.55 JAR. Fabric API is installed separately.',
             'This launcher does not bundle your private JAR or auto-install the old Purrlix HUD. The chosen JAR has a 1.21.11 build only.',
-            'The imported client's cosmetic catalog may depend on external services. The installer does not unlock or guarantee access to it.',
+            'The imported cosmetic catalog may depend on external services. The installer does not unlock or guarantee access to it.',
             'Servers is a separate launcher tab with saved addresses, banners, favorites and on-demand status.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
