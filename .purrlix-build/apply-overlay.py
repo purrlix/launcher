@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -50,11 +50,12 @@ dst.write_bytes(cape.read_bytes())
 
 # The reconnect payload initializes every Presence field explicitly.
 discord = root / 'src-tauri' / 'src' / 'discord.rs'
-old = '                    state: "Purrlix Launcher".into(),\n'
-new = old + '                    playing: false,\n'
-with discord.open(encoding='utf-8', newline='') as handle:
-    source = handle.read()
-if source.count(old) != 1:
+pattern = rb'(?m)^([ \t]+)(state: "Purrlix Launcher"\.into\(\),)(\r?\n)([ \t]*\};)'
+def complete_presence(match):
+    indent, state, eol, closing = match.groups()
+    return indent + state + eol + indent + b'playing: false,' + eol + closing
+source = discord.read_bytes()
+source, count = re.subn(pattern, complete_presence, source)
+if count != 1:
     raise SystemExit('Unexpected Discord reconnect initializer')
-with discord.open('w', encoding='utf-8', newline='') as handle:
-    handle.write(source.replace(old, new, 1))
+discord.write_bytes(source)
