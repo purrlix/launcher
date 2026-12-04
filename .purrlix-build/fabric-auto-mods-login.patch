@@ -1,0 +1,650 @@
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index 98a7816c111d3eb236d6e075cc13efd69d155b77..541d1899426effb00d7351579f48df13fa2a2078 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -131,7 +131,7 @@ codegen-units = 1
+ 
+ # The app crate is the critical path of a release build: with a single codegen
+ # unit it compiles serially long after every dependency has finished.
+-[profile.release.package.millida-launcher]
++[profile.release.package.purrlix-launcher]
+ codegen-units = 16
+ # CI keeps the incremental state of this crate between releases, so a release
+ # recompiles what changed instead of the whole crate.
+diff --git a/src-tauri/src/commands/profiles.rs b/src-tauri/src/commands/profiles.rs
+index a5b3a992fc803f0e5f61cce6e43f2990198e63a9..dd968c9d49361fc03a97dc8fa178f7ac46ccdc49 100644
+--- a/src-tauri/src/commands/profiles.rs
++++ b/src-tauri/src/commands/profiles.rs
+@@ -369,22 +369,30 @@ pub fn list_profiles() -> Vec<engine::Profile> {
+     engine::load_profiles()
+ }
+ 
+-#[tauri::command(async)]
+-pub fn create_profile(
++#[tauri::command]
++pub async fn create_profile(
++    app: tauri::AppHandle,
+     name: String,
+     version: String,
+     fabric: bool,
+     loader: Option<String>,
+     loader_version: Option<String>,
+     icon: Option<String>,
+-) -> Result<engine::Profile, String> {
+-    let mut all = engine::load_profiles();
++    purrlix_new_fabric: Option<bool>,
++    purrlix_performance: Option<bool>,
++) -> Result<engine::PurrlixProfileSetup, String> {
+     let lid = loader.unwrap_or_else(|| if fabric { "fabric".into() } else { "vanilla".into() });
+     check_version_and_loader(&version, &lid, loader_version.as_deref())?;
+     let fab = lid == "fabric";
+-    let pinned = loader_version
++    let mut pinned = loader_version
+         .filter(|v| !v.trim().is_empty())
+         .filter(|_| lid != "vanilla");
++    let new_fabric = fab && purrlix_new_fabric.unwrap_or(false);
++    let kit = if new_fabric {
++        engine::previous_purrlix_private_kit(&version, &lid, pinned.as_deref())
++    } else { None };
++    if kit.is_some() && pinned.is_none() { pinned = Some(engine::PRIVATE_CLIENT_LOADER.into()); }
++    let mut all = engine::load_profiles();
+     // a repeated name must not overwrite the existing build or share its folder
+     let prof = engine::Profile {
+         name: engine::unique_profile_name(&name),
+@@ -396,7 +404,10 @@ pub fn create_profile(
+     };
+     all.insert(0, prof.clone());
+     engine::save_profiles(&all)?;
+-    Ok(prof)
++    let setup = engine::setup_new_purrlix_fabric(
++        &app, &prof, new_fabric && purrlix_performance.unwrap_or(false), kit, false,
++    ).await;
++    Ok(engine::PurrlixProfileSetup { profile: prof, setup })
+ }
+ 
+ #[tauri::command]
+@@ -614,8 +625,12 @@ pub async fn close_move_sources(paths: Vec<String>) -> Result<Vec<String>, Strin
+ }
+ 
+ #[tauri::command]
+-pub async fn import_private_client_jar(app: tauri::AppHandle) -> Result<engine::Profile, String> {
+-    engine::import_private_client_jar(app).await
++pub async fn import_private_client_jar(
++    app: tauri::AppHandle, performance: Option<bool>,
++) -> Result<engine::PurrlixProfileSetup, String> {
++    let profile = engine::import_private_client_jar(app.clone()).await?;
++    let setup = engine::setup_new_purrlix_fabric(&app, &profile, performance.unwrap_or(true), None, true).await;
++    Ok(engine::PurrlixProfileSetup { profile, setup })
+ }
+ 
+ #[tauri::command]
+diff --git a/src-tauri/src/engine/profiles/packfile.rs b/src-tauri/src/engine/profiles/packfile.rs
+index 6d2b2ab7095138abb6633024970e8c97e1427fb6..2c289d8b0112013b9dbba6b3b99c291e6ddbf99c 100644
+--- a/src-tauri/src/engine/profiles/packfile.rs
++++ b/src-tauri/src/engine/profiles/packfile.rs
+@@ -224,6 +224,129 @@ fn base_name(p: &Path) -> String {
+ const PRIVATE_CLIENT_FILE: &str = "Purrlix-Fabric-1.21.11-0.2.55-Splash-Fix.jar";
+ const PRIVATE_CLIENT_SHA256: &str = "135cbb3fc313d724726ff121afdb82a2cb3a83b135e3f0541d8fe58c5547faab";
+ const PRIVATE_CLIENT_BYTES: u64 = 9837949;
++const PRIVATE_CLIENT_MC: &str = "1.21.11";
++pub(crate) const PRIVATE_CLIENT_LOADER: &str = "0.19.5";
++const PRIVATE_API_FILE: &str = "fabric-api-0.141.6+1.21.11.jar";
++const PRIVATE_API_BYTES: u64 = 2426039;
++const PRIVATE_API_SHA512: &str = "852d3682c4f353fd0ca86546af8578513e8bcf628377fa9d49c556bc59c5024c69ab56c92fc6dfba11fed19e4316a3f5636e7e07fd3d96f7043b531aef59b637";
++
++#[derive(Default, serde::Serialize)]
++#[serde(rename_all = "camelCase")]
++pub struct PurrlixSetupReport {
++    pub installed: Vec<String>,
++    pub skipped: Vec<String>,
++}
++
++#[derive(serde::Serialize)]
++pub struct PurrlixProfileSetup {
++    #[serde(flatten)]
++    pub profile: Profile,
++    #[serde(rename = "purrlixSetup")]
++    pub setup: PurrlixSetupReport,
++}
++
++pub(crate) struct PurrlixPrivateKit {
++    jar: Vec<u8>,
++    api: Vec<u8>,
++}
++
++fn private_loader_matches(mc: &str, loader: &str, pinned: Option<&str>) -> bool {
++    mc == PRIVATE_CLIENT_MC && loader == "fabric" && pinned.is_none_or(|v| v == PRIVATE_CLIENT_LOADER)
++}
++
++fn read_regular_exact(path: &Path, bytes: u64) -> Option<Vec<u8>> {
++    use std::io::Read;
++    let m = std::fs::symlink_metadata(path).ok()?;
++    if !m.is_file() || m.len() != bytes { return None; }
++    let mut buf = Vec::with_capacity(bytes as usize);
++    std::fs::File::open(path).ok()?.take(bytes + 1).read_to_end(&mut buf).ok()?;
++    (buf.len() as u64 == bytes).then_some(buf)
++}
++
++/// Only reuse the already imported, enabled client and its known-good API.
++/// No browser URL, arbitrary file path, or downloaded substitute is accepted.
++pub(crate) fn previous_purrlix_private_kit(mc: &str, loader: &str, pinned: Option<&str>) -> Option<PurrlixPrivateKit> {
++    use sha2::{Digest, Sha512};
++    if !private_loader_matches(mc, loader, pinned) { return None; }
++    load_profiles().into_iter()
++        .filter(|p| p.name.starts_with("Purrlix Splash Fix")
++            && p.version == PRIVATE_CLIENT_MC && p.loader_id() == "fabric"
++            && p.loader_version.as_deref() == Some(PRIVATE_CLIENT_LOADER))
++        .find_map(|p| {
++            let mods = profile_dir(&p.name).join("mods");
++            let jar = read_regular_exact(&mods.join(PRIVATE_CLIENT_FILE), PRIVATE_CLIENT_BYTES)?;
++            if !is_private_client(&jar) { return None; }
++            let api = read_regular_exact(&mods.join(PRIVATE_API_FILE), PRIVATE_API_BYTES)?;
++            if format!("{:x}", Sha512::digest(&api)) != PRIVATE_API_SHA512 { return None; }
++            Some(PurrlixPrivateKit { jar, api })
++        })
++}
++
++fn write_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
++    use std::io::Write;
++    let mut out = std::fs::OpenOptions::new().create_new(true).write(true).open(path)?;
++    if let Err(e) = out.write_all(bytes) {
++        drop(out);
++        let _ = std::fs::remove_file(path);
++        return Err(e);
++    }
++    Ok(())
++}
++
++const PERF_MODS: &[(&str, &str)] = &[
++    ("fabric-api", "Fabric API"),
++    ("sodium", "Sodium"),
++    ("lithium", "Lithium"),
++    ("ferrite-core", "FerriteCore"),
++];
++
++fn auto_perf_candidates(has_api: bool, bad_driver: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
++    PERF_MODS.iter().copied().filter(move |(slug, _)| {
++        !(has_api && *slug == "fabric-api") && !(bad_driver && *slug == "sodium")
++    })
++}
++
++/// For new launcher-created Fabric builds only. Imported third-party packs,
++/// existing profiles, JVM flags, worlds and graphics settings stay unchanged.
++pub(crate) async fn setup_new_purrlix_fabric(
++    app: &AppHandle, profile: &Profile, performance: bool, kit: Option<PurrlixPrivateKit>, imported_client: bool,
++) -> PurrlixSetupReport {
++    let mut result = PurrlixSetupReport::default();
++    if profile.loader_id() != "fabric" { return result; }
++    let mut has_api = imported_client;
++    if imported_client {
++        result.installed.extend(["Splash Fix".into(), "Fabric API".into()]);
++    } else if let Some(kit) = kit {
++        let mods = profile_dir(&profile.name).join("mods");
++        if std::fs::create_dir_all(&mods).is_ok() && write_new_file(&mods.join(PRIVATE_API_FILE), &kit.api).is_ok() {
++            has_api = true;
++            result.installed.push("Fabric API".into());
++            if write_new_file(&mods.join(PRIVATE_CLIENT_FILE), &kit.jar).is_ok() {
++                result.installed.push("Splash Fix".into());
++            } else {
++                result.skipped.push("Splash Fix (could not copy the JAR)".into());
++            }
++        } else {
++            result.skipped.push("Splash Fix (could not copy the matching Fabric API)".into());
++        }
++    }
++    if !performance { return result; }
++    let bad_driver = driver_issue().is_some();
++    if bad_driver { result.skipped.push("Sodium (incompatible graphics driver)".into()); }
++    for (slug, title) in auto_perf_candidates(has_api, bad_driver) {
++        if refuse_author_locked(&profile.name, "mod").is_err() {
++            result.skipped.push(title.into());
++            continue;
++        }
++        match install_mod(app.clone(), slug.into(), profile.version.clone(), profile.name.clone()).await {
++            Ok(out) if !out.file.is_empty() && out.warning.is_empty() => result.installed.push(title.into()),
++            Ok(out) if !out.file.is_empty() => result.skipped.push(format!("{title} (check dependencies)")),
++            _ => result.skipped.push(format!("{title} (no compatible download or unavailable)")),
++        }
++    }
++    result
++}
++
+ 
+ /// Approve exactly the user's selected byte-verified client, never the older
+ /// built-in mod. There is no URL/hash upload for this private file.
+@@ -268,12 +391,12 @@ pub async fn import_private_client_jar(app: AppHandle) -> Result<Profile, String
+     let index = serde_json::json!({
+         "formatVersion": 1, "game": "minecraft", "versionId": "splash-fix-0.2.55",
+         "name": "Purrlix Splash Fix 1.21.11",
+-        "dependencies": {"minecraft": "1.21.11", "fabric-loader": "0.19.5"},
++        "dependencies": {"minecraft": PRIVATE_CLIENT_MC, "fabric-loader": PRIVATE_CLIENT_LOADER},
+         "files": [{
+-            "path": "mods/fabric-api-0.141.6+1.21.11.jar",
++            "path": format!("mods/{PRIVATE_API_FILE}"),
+             "downloads": ["https://cdn.modrinth.com/data/P7dR8mSH/versions/6qAuTtLR/fabric-api-0.141.6%2B1.21.11.jar"],
+-            "hashes": {"sha1": "c98467cbbaf4d197377266795ae015f4130d65b6", "sha512": "852d3682c4f353fd0ca86546af8578513e8bcf628377fa9d49c556bc59c5024c69ab56c92fc6dfba11fed19e4316a3f5636e7e07fd3d96f7043b531aef59b637"},
+-            "fileSize": 2426039, "env": {"client":"required", "server":"unsupported"}
++            "hashes": {"sha1": "c98467cbbaf4d197377266795ae015f4130d65b6", "sha512": PRIVATE_API_SHA512},
++            "fileSize": PRIVATE_API_BYTES, "env": {"client":"required", "server":"unsupported"}
+         }]
+     });
+     std::fs::write(staging.0.join("modrinth.index.json"), index.to_string()).map_err(|e| e.to_string())?;
+@@ -286,6 +409,37 @@ pub async fn import_private_client_jar(app: AppHandle) -> Result<Profile, String
+ 
+ #[cfg(test)]
+ mod private_client_setup_tests {
++    #[test]
++    fn private_kit_is_only_for_the_exact_supported_target() {
++        use super::private_loader_matches as ok;
++        assert!(ok("1.21.11", "fabric", None));
++        assert!(ok("1.21.11", "fabric", Some("0.19.5")));
++        assert!(!ok("1.21.11", "fabric", Some("0.18.4")));
++        assert!(!ok("1.21.11", "quilt", None));
++        assert!(!ok("1.21.10", "fabric", None));
++    }
++
++    #[test]
++    fn curated_set_skips_pinned_api_duplicates_and_known_bad_drivers() {
++        use super::auto_perf_candidates as candidates;
++        let slugs = |api, bad| candidates(api, bad).map(|(slug, _)| slug).collect::<Vec<_>>();
++        assert_eq!(slugs(false, false), ["fabric-api", "sodium", "lithium", "ferrite-core"]);
++        assert_eq!(slugs(true, false), ["sodium", "lithium", "ferrite-core"]);
++        assert_eq!(slugs(true, true), ["lithium", "ferrite-core"]);
++    }
++
++    #[test]
++    fn local_install_never_overwrites_an_existing_mod() {
++        let work = std::env::temp_dir().join(format!("purrlix-auto-mod-test-{}", std::process::id()));
++        std::fs::create_dir(&work).unwrap();
++        let temp = super::LocalPackStaging(work);
++        let jar = temp.0.join("client.jar");
++        super::write_new_file(&jar, b"original").unwrap();
++        assert!(super::write_new_file(&jar, b"other").is_err());
++        assert_eq!(super::read_regular_exact(&jar, 8).unwrap().as_slice(), b"original");
++        assert!(super::read_regular_exact(&jar, 5).is_none());
++    }
++
+     #[test]
+     fn does_not_accept_a_renamed_jar() {
+         assert!(!super::is_private_client(b"PK fake version"));
+diff --git a/src/components/character/LoginCharacters.tsx b/src/components/character/LoginCharacters.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..8f80b71f14492a52a1ba55c2c4d854400d99e601
+--- /dev/null
++++ b/src/components/character/LoginCharacters.tsx
+@@ -0,0 +1,41 @@
++type Part = readonly [x: number, y: number, w: number, h: number, depth: number, u: number, v: number]
++
++function Figure({ slim = false }: { slim?: boolean }) {
++  const skin = slim ? '/purrlix-alex.png' : '/purrlix-steve.png'
++  const arm = slim ? 3 : 4
++  const parts: readonly Part[] = [
++    [4, 19, 4, 12, 4, 16, 48], [0, 19, 4, 12, 4, 0, 16],
++    [8, 8, arm, 12, 4, 32, 48], [0, 8, 8, 12, 4, 16, 16],
++    [-arm, 8, arm, 12, 4, 40, 16], [0, 0, 8, 8, 8, 0, 0],
++  ]
++  function face(u: number, v: number, w: number, h: number, transform: string, shade = 0) {
++    return <g transform={transform}>
++      <svg width={w} height={h} overflow="hidden">
++        <image href={skin} x={-u} y={-v} width="64" height="64" />
++      </svg>
++      {shade > 0 && <rect width={w} height={h} fill="#170f31" opacity={shade} />}
++    </g>
++  }
++  return <g className="purrlix-login-figure">
++    {parts.map(([x, y, w, h, d, u, v], index) => {
++      const tx = x
++      const ty = y + x * .13
++      return <g key={index}>
++        {face(u + d, v, w, d, `matrix(1 .13 .48 -.26 ${tx} ${ty})`)}
++        {face(u + d + w, v + d, d, h, `matrix(.48 -.26 0 1 ${tx + w} ${ty + w * .13})`, .27)}
++        {face(u + d, v + d, w, h, `matrix(1 .13 0 1 ${tx} ${ty})`)}
++      </g>
++    })}
++  </g>
++}
++
++export function LoginCharacters() {
++  return (
++    <svg className="purrlix-login-characters" viewBox="0 0 322 315" role="img" aria-label="Steve and Alex">
++      <ellipse cx="98" cy="278" rx="64" ry="12" fill="#130c28" opacity=".42" />
++      <ellipse cx="232" cy="261" rx="61" ry="11" fill="#130c28" opacity=".35" />
++      <g transform="translate(192 24) scale(7.3)"><Figure slim /></g>
++      <g transform="translate(62 32) scale(7.65)"><Figure /></g>
++    </svg>
++  )
++}
+diff --git a/src/ipc/commands.ts b/src/ipc/commands.ts
+index 1252650d6df0bdc0fb69ab3e08f50f178665fb13..a75ab0c247c65eb337f85fefc07549d055a8593d 100644
+--- a/src/ipc/commands.ts
++++ b/src/ipc/commands.ts
+@@ -11,6 +11,7 @@ export interface Profile {
+   loader?: string | null
+   loader_version?: string | null
+   icon?: string | null
++  purrlixSetup?: { installed: string[]; skipped: string[] }
+ }
+ 
+ export interface McVersion {
+@@ -427,7 +428,9 @@ export const createProfile = (
+   loader: string,
+   icon: string | null,
+   loaderVersion: string | null = null,
+-) => invoke<Profile>('create_profile', { name, version, fabric, loader, loaderVersion, icon })
++  purrlixNewFabric = false,
++  purrlixPerformance = false,
++) => invoke<Profile>('create_profile', { name, version, fabric, loader, loaderVersion, icon, purrlixNewFabric, purrlixPerformance })
+ 
+ export const deleteContent = (profile: string, kind: string, name: string) =>
+   invoke<void>('delete_content', { profile, kind, name })
+@@ -536,7 +539,7 @@ export const importExtras = (path: string) => invoke<ImportExtra[]>('import_extr
+ export const importInstance = (path: string, name: string, version: string, loader: string, extras?: string[]) =>
+   invoke<ImportedInstance>('import_instance', { path, name, version, loader, extras: extras ?? null })
+ 
+-export const importPrivateClientJar = () => invoke<Profile>('import_private_client_jar')
++export const importPrivateClientJar = (performance = true) => invoke<Profile>('import_private_client_jar', { performance })
+ export const importPackFile = (path?: string) => invoke<Profile>('import_pack_file', { path: path || null })
+ 
+ export const importDroppedPack = (id: number) => invoke<Profile>('import_dropped_pack', { id })
+diff --git a/src/lib/versionBuild.ts b/src/lib/versionBuild.ts
+index 80f6d5c2584f9f09076a7284ecf63927bc6d1e01..f59c879a58a5cb45c48e5120ea265280ca100206 100644
+--- a/src/lib/versionBuild.ts
++++ b/src/lib/versionBuild.ts
+@@ -4,8 +4,6 @@ import {
+   createProfile,
+   fpsBoostState,
+   gfxPresetState,
+-  millidaModInstall,
+-  millidaModState,
+   setFpsBoost,
+   setProfileLoader,
+   toggleContent,
+@@ -14,6 +12,7 @@ import { hardwareVideo } from './perfTier'
+ import { GRAPHICS_PRESETS_PUBLIC } from './graphicsRelease'
+ import type { Profile } from '../ipc/commands'
+ import { useProfiles } from '../state/profiles'
++import { showToast } from '../state/ui'
+ import { MODRINTH_API, api, mirrorAsset, sharedFetch } from './api'
+ 
+ /**
+@@ -146,7 +145,7 @@ const loaderOf = (p: Profile) => p.loader || (p.fabric ? 'fabric' : 'vanilla')
+  * версию: сначала ищется уже заведённая (в том числе «Minecraft X (2)» —
+  * новые копии не плодим), ванильная переводится на загрузчик.
+  */
+-async function fabricBuild(version: string, name: string): Promise<string | null> {
++async function fabricBuild(version: string, name: string, autoFps: boolean): Promise<{ name: string; newlyPrepared: boolean }> {
+   const loader = versionLoader(version)
+   let profiles = useProfiles.getState().profiles
+   if (!profiles.length) {
+@@ -155,19 +154,21 @@ async function fabricBuild(version: string, name: string): Promise<string | null
+   }
+   const same = profiles.filter((p) => p.version === version && p.name.startsWith(name))
+   const fab = same.find((p) => p.name === name && loaderOf(p) === loader) || same.find((p) => loaderOf(p) === loader)
+-  if (fab) return fab.name
++  if (fab) return { name: fab.name, newlyPrepared: false }
+   const exact = same.find((p) => p.name === name && loaderOf(p) === 'vanilla') || same.find((p) => loaderOf(p) === 'vanilla')
+   if (exact) {
+     // Ванильную «Minecraft X» завёл сам лаунчер (старое лобби) — это наша
+     // сборка, и перевод на загрузчик не трогает ничьих модов: их там нет.
+     await setProfileLoader(exact.name, version, loader, null)
+     await useProfiles.getState().refresh()
+-    return exact.name
++    return { name: exact.name, newlyPrepared: false }
+   }
+   // Версию загрузчика не задаём: create_profile сам берёт последний стабильный.
+-  const p = await createProfile(name, version, loader === 'fabric', loader, null, null)
++  const fabric = loader === 'fabric'
++  const p = await createProfile(name, version, fabric, loader, null, null, fabric, fabric && autoFps)
++  reportPresetMods(p)
+   await useProfiles.getState().refresh()
+-  return p.name
++  return { name: p.name, newlyPrepared: fabric }
+ }
+ 
+ /**
+@@ -193,10 +194,10 @@ async function applyFps(profile: string, on: boolean): Promise<void> {
+   for (const file of st.mods) await toggleContent(profile, 'mod', file, on).catch(() => {})
+ }
+ 
+-/** Мод косметики Millida: запуск ставит его и сам, здесь — заранее, чтобы первый вход был со скином. */
+-async function ensureCosmetics(profile: string): Promise<void> {
+-  const st = await millidaModState(profile)
+-  if (st.enabled && st.available && !st.installed) await millidaModInstall(profile)
++function reportPresetMods(profile: Profile): void {
++  if (profile.purrlixSetup?.skipped.length) {
++    showToast('Skipped: ' + profile.purrlixSetup.skipped.join(', '), 'error')
++  }
+ }
+ 
+ /**
+@@ -225,21 +226,21 @@ export function sharedPreparation(build: string, work: () => Promise<string | nu
+ }
+ 
+ async function prepareVersionBuild(version: string, build: string, wantFps: boolean): Promise<string | null> {
+-  let name: string | null
++  let prepared: Awaited<ReturnType<typeof fabricBuild>>
+   try {
+-    name = await fabricBuild(version, build)
++    prepared = await fabricBuild(version, build, wantFps)
+   } catch (e) {
+     console.error('[version-build] create', version, e)
+     return null
+   }
+-  if (!name) return null
+-  const fps = wantFps && (await fpsAvailable(version))
+-  await applyFps(name, fps).catch((e) => console.error('[version-build] fps', e))
+-  await ensureCosmetics(name).catch((e) => console.error('[version-build] cosmetics', e))
+-  return name
++  if (!prepared.newlyPrepared && versionLoader(version) !== 'fabric') {
++    const fps = wantFps && (await fpsAvailable(version))
++    await applyFps(prepared.name, fps).catch((e) => console.error('[version-build] fps', e))
++  }
++  return prepared.name
+ }
+ 
+-export const pvpBuildName = (version: string) => 'Millida PvP ' + version
++export const pvpBuildName = (version: string) => 'Purrlix PvP ' + version
+ 
+ export const PVP_VERSIONS = ['1.8.9', '1.12.2', '1.20.1', '1.21.11'] as const
+ 
+@@ -300,9 +301,12 @@ export async function ensurePresetBuild(v: PopularVersion, icon: string | null):
+   }
+   const have = profiles.find((p) => p.name === name && p.version === v.mc && loaderOf(p) === v.loader)
+   let built = have ? have.name : null
++  let newlyPrepared = false
+   if (!built) {
+     try {
+-      const p = await createProfile(name, v.mc, v.loader === 'fabric', v.loader, icon, null)
++      newlyPrepared = v.loader === 'fabric'
++      const p = await createProfile(name, v.mc, newlyPrepared, v.loader, icon, null, newlyPrepared, newlyPrepared)
++      reportPresetMods(p)
+       built = p.name
+       await useProfiles.getState().refresh()
+     } catch (e) {
+@@ -310,10 +314,9 @@ export async function ensurePresetBuild(v: PopularVersion, icon: string | null):
+       return null
+     }
+   }
+-  if (v.loader !== 'vanilla') {
++  if (v.loader !== 'vanilla' && v.loader !== 'fabric') {
+     const fps = await fpsAvailable(v.mc)
+     if (fps) await applyFps(built, true).catch((e) => console.error('[preset-build] fps', e))
+   }
+-  await ensureCosmetics(built).catch((e) => console.error('[preset-build] cosmetics', e))
+   return built
+ }
+diff --git a/src/modals/NewBuild.tsx b/src/modals/NewBuild.tsx
+index 11ad6654e9712dc5c780f9fc10122a94e55767e6..3ea23552bb53abb8f24f74eee53e733d90dbafa0 100644
+--- a/src/modals/NewBuild.tsx
++++ b/src/modals/NewBuild.tsx
+@@ -181,7 +181,8 @@ export function NewBuildModal() {
+   const create = () => {
+     if (busy || !ver || blocks[loader]) return
+     const nm = name.trim() || autoName
+-    const withFps = fps && FPS_LOADERS.includes(loader)
++    const autoFabric = loader === 'fabric' && !tpl && !join
++    const withFps = fps && FPS_LOADERS.includes(loader) && (loader !== 'fabric' || autoFabric)
+     if (!hasTauri()) {
+       showReward({ level: 'mid', items: [{ name: nm, art: <BuildIcon icon={icon} size={60} /> }], title: t('Сборка создана'), sub: nm })
+       useProfiles.setState((s) => ({
+@@ -191,7 +192,7 @@ export function NewBuildModal() {
+       return
+     }
+     setBusy(true)
+-    createProfile(nm, ver, loader === 'fabric', loader, icon, loaderVer || null)
++    createProfile(nm, ver, loader === 'fabric', loader, icon, loaderVer || null, autoFabric, autoFabric && withFps)
+       .then(async (p) => {
+         track('build_create', { mc: ver, loader, loaderVersion: loaderVer || 'auto', fps: withFps ? 1 : 0 })
+         if (tpl)
+@@ -202,7 +203,13 @@ export function NewBuildModal() {
+                 : showToast(t('Шаблон применён: {n} файлов', { n: r.installed.length }), 'ok'),
+             )
+             .catch((e) => showToast(apiErrorText(e, t('Не удалось применить шаблон')), 'error'))
+-        if (withFps)
++        const setup = p.purrlixSetup
++        if (setup?.installed.length || setup?.skipped.length) {
++          const installed = setup.installed.length ? 'Installed: ' + setup.installed.join(', ') + '. ' : ''
++          const skipped = setup.skipped.length ? 'Skipped: ' + setup.skipped.join(', ') + '.' : ''
++          showToast(installed + skipped, skipped ? 'error' : 'ok')
++        }
++        if (withFps && !autoFabric)
+           await setFpsBoost(p.name, true, false, await hardwareVideo())
+             .then((st) => {
+               if (st.skipped.length)
+@@ -274,7 +281,7 @@ export function NewBuildModal() {
+               <Icon id="i-alert" />
+               <b>{t('Внимание')}</b>
+               <ul>
+-                <li>{t('Не будет косметики Millida')}</li>
++                <li>No Purrlix client cosmetics</li>
+                 <li>{t('Не будет оптимизации и буста FPS')}</li>
+                 <li>{t('Не поставить моды')}</li>
+               </ul>
+@@ -430,17 +437,21 @@ export function NewBuildModal() {
+           </div>
+           <div className={'nb2-fps' + (FPS_LOADERS.includes(loader) ? '' : ' off')}>
+             <Icon id="i-zap" />
+-            <b>{t('Буст FPS')}</b>
+-            <span
+-              className={'tgl' + (fps && FPS_LOADERS.includes(loader) ? ' on' : '')}
++            <b>{loader === 'fabric' ? 'Auto performance mods' : t('Буст FPS')}</b>
++            <button
++              type="button"
++              className={'tgl' + (fps && FPS_LOADERS.includes(loader) && !(loader === 'fabric' && (tpl || join)) ? ' on' : '')}
+               role="switch"
+-              aria-checked={fps && FPS_LOADERS.includes(loader)}
+-              aria-label={t('Буст FPS')}
+-              aria-disabled={!FPS_LOADERS.includes(loader)}
+-              onClick={() => FPS_LOADERS.includes(loader) && setFps(!fps)}
+-            ></span>
++              aria-checked={fps && FPS_LOADERS.includes(loader) && !(loader === 'fabric' && (tpl || join))}
++              aria-label={loader === 'fabric' ? 'Auto performance mods' : t('Буст FPS')}
++              disabled={busy || !FPS_LOADERS.includes(loader) || (loader === 'fabric' && (!!tpl || !!join))}
++              onClick={() => setFps(!fps)}
++            />
+           </div>
+         </div>
++        {loader === 'fabric' && ver === '1.21.11' && !tpl && !join && (
++          <p className="sub">Already installed Splash Fix from Client? A matching build reuses your local JAR.</p>
++        )}
+         {horizonSt ? <HorizonNewBuildRow st={horizonSt} on={horizon} onChange={setHorizonOn} /> : null}
+ 
+         <div className="nb-foot">
+diff --git a/src/screens/Login.tsx b/src/screens/Login.tsx
+index 20637dcad3834b145f4db06e496b55656aef8496..21acc258a538beaadc65eb8eb1ff9f7635c73f9c 100644
+--- a/src/screens/Login.tsx
++++ b/src/screens/Login.tsx
+@@ -1,6 +1,7 @@
+ import { useEffect, useRef, useState } from 'react'
+ import { Icon } from '../components/Icon'
+ import { PxIcon } from '../components/PxIcon'
++import { LoginCharacters } from '../components/character/LoginCharacters'
+ import { LicenceBuyLink, type GameAccountKind } from '../components/AccountChoice'
+ import { KindPanel } from '../modals/AccountAdd'
+ import { LangPicker } from '../components/LangPicker'
+@@ -116,7 +117,7 @@ function OfflineEntryBlock() {
+ export function Login({ on }: { on: boolean }) {
+   const t = useT()
+   const login = useLogin()
+-  const artRef = useRef<HTMLImageElement>(null)
++  const artRef = useRef<HTMLDivElement>(null)
+   const step = useFirstRun((s) => s.open)
+ 
+   const onMove = (e: React.MouseEvent<HTMLDivElement>) => {
+@@ -206,8 +207,7 @@ export function Login({ on }: { on: boolean }) {
+         </div>
+         )}
+         <div className="login-art lg2-art">
+-          <img ref={artRef} src="/plus/hero-gold.webp" alt="" />
+-          <span className="lg2-shadow" aria-hidden="true" />
++          <div className="purrlix-login-actors" ref={artRef}><LoginCharacters /></div>
+         </div>
+       </div>
+     </div>
+diff --git a/src/screens/PurrlixHud.tsx b/src/screens/PurrlixHud.tsx
+index 5b9bdf691cff3838a042ac86c0b78f4ea4503037..38a76dff50f13b0f306f90ed6d74149e22731f6b 100644
+--- a/src/screens/PurrlixHud.tsx
++++ b/src/screens/PurrlixHud.tsx
+@@ -8,6 +8,7 @@ import '../styles/pixel/purrlix-tools.css'
+ 
+ export function PurrlixHud() {
+   const [busy, setBusy] = useState(false)
++  const [performance, setPerformance] = useState(true)
+   const locking = useRef(false)
+   async function setup() {
+     if (locking.current) return
+@@ -15,10 +16,13 @@ export function PurrlixHud() {
+     locking.current = true
+     setBusy(true)
+     try {
+-      const imported = await importPrivateClientJar()
++      const imported = await importPrivateClientJar(performance)
+       selectInstalledBuildForPlay(imported)
+       setScreen('play')
+-      showToast(imported.name + ' is selected. Press Play on Home.', 'ok')
++      const setup = imported.purrlixSetup
++      const installed = setup?.installed.length ? 'Installed: ' + setup.installed.join(', ') + '. ' : ''
++      const skipped = setup?.skipped.length ? 'Skipped: ' + setup.skipped.join(', ') + '. ' : ''
++      showToast(installed + skipped + 'Press Play on Home.', skipped ? 'error' : 'ok')
+     } catch (e) {
+       const reason = String(e)
+       if (!/cancel|отмен/i.test(reason)) showToast('Import did not finish: ' + reason, 'error')
+@@ -42,6 +46,8 @@ export function PurrlixHud() {
+         <h2>Start playing</h2>
+         <ol><li>Select your <strong>0.2.55 Splash Fix .jar</strong> below.</li><li>Press <strong>Play</strong> on Home after import.</li><li>Enter a world and press <kbd>Right Shift</kbd>.</li></ol>
+         <p>Target: Minecraft 1.21.11 · Fabric · Java 21. This launcher does not install its older HUD on Play.</p>
++        <label><input type="checkbox" checked={performance} disabled={busy}
++          onChange={(event) => setPerformance(event.target.checked)} /> Auto-install Sodium, Lithium and FerriteCore where compatible</label>
+         <div className="purrlix-hud-actions">
+           <button type="button" className="btn md primary" disabled={busy} onClick={() => void setup()}>{busy ? 'Importing…' : 'Install Splash Fix JAR'}</button>
+           <button type="button" className="btn md secondary" onClick={() => setScreen('builds')}>Open My builds</button>
+diff --git a/src/screens/PurrlixLibrary.tsx b/src/screens/PurrlixLibrary.tsx
+index ec38693b22fd73fa6670b333474e0b6a373a45d4..d2382422f7dd906cf2a8e700ec5529866d04308d 100644
+--- a/src/screens/PurrlixLibrary.tsx
++++ b/src/screens/PurrlixLibrary.tsx
+@@ -44,6 +44,7 @@ const performanceMods = [
+   { slug: 'fabric-api', title: 'Fabric API' },
+   { slug: 'sodium', title: 'Sodium' },
+   { slug: 'lithium', title: 'Lithium' },
++  { slug: 'ferrite-core', title: 'FerriteCore' },
+ ]
+ 
+ const validSlug = (slug: unknown): slug is string => typeof slug === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(slug)
+diff --git a/src/styles/pixel/login.css b/src/styles/pixel/login.css
+index ca8e89f24a62b559d4514cf3bb5e0b118811a8e2..3718312e29b2befa000b5c32f70879312976c21e 100644
+--- a/src/styles/pixel/login.css
++++ b/src/styles/pixel/login.css
+@@ -55,3 +55,13 @@
+   .lg2 .lg2-wrap { grid-template-columns: minmax(340px, 400px) minmax(0, 1fr); padding: 24px 32px 0; }
+   .lg2 .lg2-art { height: 80%; margin-right: -32px; }
+ }
++
++/* Replace only the illustration. Keep the existing card and background. */
++.lg2 .purrlix-login-actors { display: grid; place-items: center; width: min(88%, 465px); transition: transform 120ms linear; }
++.lg2 .purrlix-login-characters { display: block; width: 100%; height: auto; max-height: 65vh; image-rendering: pixelated; }
++@media (max-width: 500px) {
++  .lg2 .lg2-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; gap: 4px; padding: 12px; overflow: auto; align-content: start; }
++  .lg2 .lg2-card { grid-row: 2; }
++  .lg2 .lg2-art { grid-row: 1; height: auto; margin: 0; }
++  .lg2 .purrlix-login-characters { max-height: 22vh; }
++}

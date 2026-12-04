@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -104,3 +104,10 @@ if hashlib.sha256(client.read_bytes().replace(b'\r\n',b'\n')).hexdigest() != 'a6
     raise SystemExit('Unexpected private client launcher patch checksum')
 subprocess.run(['git','apply','--ignore-space-change','--check',str(client)],cwd=root,check=True)
 subprocess.run(['git','apply','--ignore-space-change',str(client)],cwd=root,check=True)
+
+# Add safe defaults for fresh Fabric builds and restore only the login characters.
+perf = here / 'fabric-auto-mods-login.patch'
+if hashlib.sha256(perf.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != '45e17c0453ba586e4dae4c92ce55f0c85665d76a8f3a5296ffbd269a012901b6':
+    raise SystemExit('Unexpected Fabric auto-mod and login patch checksum')
+subprocess.run(['git','apply','--ignore-space-change','--check',str(perf)],cwd=root,check=True)
+subprocess.run(['git','apply','--ignore-space-change',str(perf)],cwd=root,check=True)

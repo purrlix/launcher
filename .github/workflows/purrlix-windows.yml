@@ -1,4 +1,4 @@
-name: Purrlix Windows private Splash Fix client setup
+name: Purrlix Windows Fabric Auto Mods
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-Splash-Client-Test
+            artifact: Purrlix-Launcher-Windows-x64-Auto-Mods-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -90,7 +90,7 @@ jobs:
         run: |
           bun run tauri build --ci --target "$TARGET" --bundles "$BUNDLE" -- --locked
 
-      - name: Test exact private JAR allowlist on Windows
+      - name: Test Fabric Auto Mods and exact private JAR on Windows
         shell: bash
         working-directory: src-tauri
         run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked private_client_setup_tests
@@ -140,9 +140,10 @@ jobs:
               f"Corresponding GPL source: {source}",
               'Development build. No Windows Authenticode signature or macOS notarization is provided.',
               'Minecraft Java and a Minecraft account are not bundled.',
-            'Open Client > Install Splash Fix JAR and select your own verified 0.2.55 JAR. Fabric API is installed separately.',
+            'Open Client > Install Splash Fix JAR and select your own verified 0.2.55 JAR. Matching Fabric API is installed automatically.',
             'This launcher does not bundle your private JAR or auto-install the old Purrlix HUD. The chosen JAR has a 1.21.11 build only.',
             'The imported cosmetic catalog may depend on external services. The installer does not unlock or guarantee access to it.',
+            'New Fabric builds default to version-matched Fabric API, Sodium, Lithium and FerriteCore. Third-party packs are unchanged.',
             'Servers is a separate launcher tab with saved addresses, banners, favorites and on-demand status.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
