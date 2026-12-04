@@ -1,4 +1,4 @@
-name: Purrlix Windows Purrlix Wardrobe test build
+name: Purrlix Windows Servers and Free Cosmetics test build
 
 on:
   workflow_dispatch:
@@ -82,6 +82,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: python scripts/purrlix-default-skins.py
 
+      - name: Test free Purrlix cosmetics
+        run: bun test src/lib/purrlixWardrobe.test.ts
+
       - name: Build launcher and native package
         shell: bash
         run: |
@@ -137,9 +140,10 @@ jobs:
               f"Corresponding GPL source: {source}",
               'Development build. No Windows Authenticode signature or macOS notarization is provided.',
               'Minecraft Java and a Minecraft account are not bundled.',
-            'For Purrlix HUD: My builds > Set up Purrlix Client > Play. The bundled mod is installed automatically for compatible Fabric 1.21.11 builds.',
+            'For Purrlix HUD: My builds > Set up Purrlix Client > Play. The bundled mod is installed automatically for supported Fabric builds from Minecraft 1.21 to 1.21.11.',
             'Right Shift in a world opens the local HUD and capes. Do not install a second JAR manually.',
-            'Launcher wardrobe previews are local; they do not sync to Minecraft servers.',
+            'All eight original wardrobe items are free. Items marked Launcher only do not appear in Minecraft.',
+            'Servers is a separate launcher tab with saved addresses, banners, favorites and on-demand status.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:

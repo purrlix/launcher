@@ -1,0 +1,1366 @@
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -448,7 +448,7 @@
+       if (mode?.emergency) void import('./lib/emergencyMode').then((m) => m.enterEmergencyMode())
+     })
+     installErrorHandlers()
+-    initChatScreen()
++    if (CLOUD_SERVICES) initChatScreen()
+     void initAccent()
+     void initDensity()
+     initTray()
+@@ -476,22 +476,22 @@
+     const releaseRealtime = CLOUD_SERVICES ? retainRealtime() : () => {}
+     const stopRelay = CLOUD_SERVICES ? initRealtimeRelay() : () => {}
+     if (CLOUD_SERVICES) initCalls()
+-    const stopPromo = watchPromo()
+-    const stopArcania2 = watchArcania2(warmArcaniaCover)
+-    const stopStreakReminder = initStreakReminder()
++    const stopPromo = CLOUD_SERVICES ? watchPromo() : () => {}
++    const stopArcania2 = CLOUD_SERVICES ? watchArcania2(warmArcaniaCover) : () => {}
++    const stopStreakReminder = CLOUD_SERVICES ? initStreakReminder() : () => {}
+     // Its own chunk: the startup set is at its size budget (scripts/check-startup-budget.mjs).
+     let stopPlusReminder: (() => void) | null = null
+     let plusReminderOff = false
+-    void import('./lib/plusReminder')
++    if (CLOUD_SERVICES) void import('./lib/plusReminder')
+       .then((m) => {
+         if (!plusReminderOff) stopPlusReminder = m.initPlusReminder()
+       })
+       .catch(() => {})
+-    const stopStreakActivity = initStreakActivity()
+-    const stopPromoServers = watchPromoServers()
++    const stopStreakActivity = CLOUD_SERVICES ? initStreakActivity() : () => {}
++    const stopPromoServers = CLOUD_SERVICES ? watchPromoServers() : () => {}
+     let stopGiftWatch: (() => void) | null = null
+     let giftWatchOff = false
+-    void import('./state/giftWatch')
++    if (CLOUD_SERVICES) void import('./state/giftWatch')
+       .then((m) => {
+         if (!giftWatchOff) stopGiftWatch = m.initGiftWatch()
+       })
+@@ -503,6 +503,7 @@
+     preloadScreens(
+       () => useUi.getState().screen,
+       () => currentDeviceTier() === 'low' || liteOn(),
++      !CLOUD_SERVICES,
+     )
+     if (CLOUD_SERVICES) void bootUpdate()
+     const updPoll = CLOUD_SERVICES ? setInterval(pollUpdate, 1_800_000) : undefined
+@@ -519,7 +520,7 @@
+         return
+       }
+       setLauncherIdleMemory(false)
+-      if (performance.now() - friendsAskedAt >= FRIENDS_ON_VISIBLE_GAP_MS) {
++      if (CLOUD_SERVICES && performance.now() - friendsAskedAt >= FRIENDS_ON_VISIBLE_GAP_MS) {
+         friendsAskedAt = performance.now()
+         void loadFriends()
+       }
+@@ -601,11 +602,13 @@
+       if (CLOUD_SERVICES) loadLiveRating()
+       warmHeads(useAccounts.getState().list.filter((x) => !x.avatar).map((x) => x.nick))
+       // Каталог — своим куском сборки, не в стартовом: тянем его после загрузки.
+-      void import('./components/catalog/siteStore').then((m) => m.warmCatalog()).catch(() => {})
+-      void loadFriends()
+-      void refreshGameNick()
++      if (CLOUD_SERVICES) {
++        void import('./components/catalog/siteStore').then((m) => m.warmCatalog()).catch(() => {})
++        void loadFriends()
++        void refreshGameNick()
++      }
+       void refreshMsAccounts()
+-      void flushNativeCrashes()
++      if (CLOUD_SERVICES) void flushNativeCrashes()
+       hideBoot()
+       if (CLOUD_SERVICES) void windowReopened()
+         .then((again) => initTelemetry(performance.now(), again))
+@@ -717,6 +720,7 @@
+   }, [])
+ 
+   useEffect(() => {
++    if (!CLOUD_SERVICES) return
+     const screen = safetyRefresh({
+       load: () => Promise.all([loadFriends(), loadRooms()]),
+       allowed: () => !document.hidden && useUi.getState().screen === 'friends',
+@@ -886,6 +890,7 @@
+   }, [])
+ 
+   useEffect(() => {
++    if (!CLOUD_SERVICES) return
+     let stopped = false
+     // The cursor survives a restart, so messages that arrived while the
+     // launcher was closed still show up as unread instead of silently landing
+@@ -1058,7 +1063,7 @@
+ 
+   // "Fixed in version X" for the player's own bug reports: asked once per start, a while after login so it does not compete with the boot.
+   useEffect(() => {
+-    if (!logged) return
++    if (!CLOUD_SERVICES || !logged) return
+     let off = false
+     const timer = setTimeout(() => {
+       if (!hasMillidaAccount()) return
+@@ -1117,15 +1122,14 @@
+               const c = document.querySelector('.content')
+               if (c) c.scrollTop = 0
+             }
+-            if (!CLOUD_SERVICES && screen === 'builds') return null
+             if (!CLOUD_SERVICES) return (
+               <header className="topbar" aria-label="Purrlix navigation" style={{ display: 'flex', gap: 12, alignItems: 'center', paddingInline: 12 }}>
+                 <button className={'btn sm ' + (screen === 'play' ? 'primary' : 'secondary')} aria-current={screen === 'play' ? 'page' : undefined} type="button" onClick={() => onNav('play')}>Home</button>
+                 <button className={'btn sm ' + (screen === 'builds' ? 'primary' : 'secondary')} aria-current={screen === 'builds' ? 'page' : undefined} type="button" onClick={() => onNav('builds')}>My builds</button>
+                 <button className={'btn sm ' + (screen === 'mods' ? 'primary' : 'secondary')} aria-current={screen === 'mods' ? 'page' : undefined} type="button" onClick={() => onNav('mods')}>Mods</button>
+-                <button className="btn sm secondary" aria-current={screen === 'skins' ? 'page' : undefined} type="button" onClick={() => onNav('skins')}>Skins</button>
++                <button className={'btn sm ' + (screen === 'skins' ? 'primary' : 'secondary')} aria-current={screen === 'skins' ? 'page' : undefined} type="button" onClick={() => onNav('skins')}>Cosmetics</button>
+                 <button className={'btn sm ' + (screen === 'hud' ? 'primary' : 'secondary')} aria-current={screen === 'hud' ? 'page' : undefined} type="button" onClick={() => onNav('hud')}>HUD</button>
+-                <button className={'btn sm ' + (screen === 'myservers' ? 'primary' : 'secondary')} aria-current={screen === 'myservers' ? 'page' : undefined} type="button" onClick={() => onNav('myservers')}>My Servers</button>
++                <button className={'btn sm ' + (screen === 'myservers' ? 'primary' : 'secondary')} aria-current={screen === 'myservers' ? 'page' : undefined} type="button" onClick={() => onNav('myservers')}>Servers</button>
+                 <span style={{ flex: 1 }} />
+                 <PurrlixHeaderAccount openSettings={() => onNav('settings')} settingsOpen={screen === 'settings'} />
+               </header>
+@@ -1172,7 +1176,7 @@
+                   {CLOUD_SERVICES ? <Builds on /> : <PurrlixLibrary />}
+                 </Guard>
+               )}
+-              {screen === 'servers' && (
++              {CLOUD_SERVICES && screen === 'servers' && (
+                 <Guard what="Серверы">
+                   <Servers on />
+                 </Guard>
+@@ -1202,7 +1206,7 @@
+                   <Rubies on />
+                 </Guard>
+               )}
+-              {screen === 'friends' && (
++              {CLOUD_SERVICES && screen === 'friends' && (
+                 <Guard what="Друзья">
+                   <Friends on />
+                 </Guard>
+@@ -1212,7 +1216,7 @@
+                   <Top on />
+                 </Guard>
+               )}
+-              {screen === 'chat' && (
++              {CLOUD_SERVICES && screen === 'chat' && (
+                 <Guard what="Сообщения">
+                   <Messages on />
+                 </Guard>
+@@ -1234,7 +1238,7 @@
+               )}
+               {screen === 'settings' && (
+                 <Guard what="Настройки">
+-                  <Settings on />
++                  <Settings on localOnly={!CLOUD_SERVICES} />
+                 </Guard>
+               )}
+             </Suspense>
+@@ -1292,7 +1296,7 @@
+             <OnboardingModal />
+           </Suspense>
+         )}
+-        <Tour />
++        {CLOUD_SERVICES && <Tour />}
+         <Installs />
+         <PackDrop />
+         <LaunchToast />
+@@ -1300,9 +1304,7 @@
+         {CLOUD_SERVICES && <RewardHost />}
+         {CLOUD_SERVICES && <GiftOpenHost />}
+         {CLOUD_SERVICES && <GiftForHost />}
+-        <Suspense fallback={null}>
+-          <ChestOpenHost />
+-        </Suspense>
++        {CLOUD_SERVICES && <Suspense fallback={null}><ChestOpenHost /></Suspense>}
+         <PixelTip />
+       </div>
+     </>
+diff --git a/src/components/BootUpdate.tsx b/src/components/BootUpdate.tsx
+--- a/src/components/BootUpdate.tsx
++++ b/src/components/BootUpdate.tsx
+@@ -24,7 +24,7 @@
+   return (
+     <div className="boot-upd">
+       <div className="boot-upd-card">
+-        <img src="/millida-logo.svg" alt="" width={44} height={44} />
++        <img src="/purrlix-brand.png" alt="" width={44} height={44} />
+         <div className="boot-upd-title">{TITLES[phase]}</div>
+         <div className="boot-upd-sub">{version ? t('Версия {version}', { version }) : 'Purrlix Launcher'}</div>
+         <div className="boot-upd-bar">
+diff --git a/src/components/CommandPalette.tsx b/src/components/CommandPalette.tsx
+--- a/src/components/CommandPalette.tsx
++++ b/src/components/CommandPalette.tsx
+@@ -5,26 +5,21 @@
+ import { openSettings, setScreen, type ScreenId, type SettingsTab } from '../state/ui'
+ import { useProfiles } from '../state/profiles'
+ import { useLobby } from '../state/lobbyMode'
+-import { useServers } from '../state/servers'
+-import { openServerDetail } from '../state/serverDetail'
+-import { openChat, useFriends } from '../state/friends'
+ import { openBuildSettings } from '../state/instance'
+ import { openMcNews } from './mcNewsStore'
+ import { t, useT } from '../i18n'
+ import '../styles/pixel/cmdk.css'
+ 
+ function screens(): PaletteItem[] {
+-  const list: Array<[ScreenId, string, string]> = [
+-    ['play', t('Играть'), t('лобби главная')],
+-    ['playhub', t('Мои сборки'), t('библиотека каталог режимы')],
+-    ['servers', t('Серверы'), t('рейтинг мультиплеер')],
+-    ['skins', t('Скины'), t('плащ гардероб косметика')],
+-    ['rubies', t('Магазин'), t('рубины покупки')],
+-    ['top', t('Топ'), t('рейтинг игроков')],
+-    ['friends', t('Друзья'), t('чат сообщения')],
+-    ['hosting', t('Мой сервер'), t('хостинг')],
++  const local: Array<[ScreenId, string, string]> = [
++    ['play', 'Home', 'lobby main'],
++    ['builds', 'My builds', 'library profiles'],
++    ['mods', 'Mods', 'addons install'],
++    ['myservers', 'Servers', 'multiplayer address IP'],
++    ['skins', 'Cosmetics', 'skins wardrobe capes free'],
++    ['hud', 'HUD', 'modules screen'],
+   ]
+-  const items: PaletteItem[] = list.map(([id, title, words]) => ({ id: 'screen:' + id, kind: 'screen', title, words, run: () => setScreen(id) }))
++  const items: PaletteItem[] = local.map(([id, title, words]) => ({ id: 'screen:' + id, kind: 'screen', title, words, run: () => setScreen(id) }))
+   items.push({ id: 'screen:mc-news', kind: 'screen', title: t('Новости Minecraft'), words: t('mojang обновления игры снапшоты'), run: openMcNews })
+   return items
+ }
+@@ -62,8 +57,6 @@
+   const [active, setActive] = useState(0)
+   const input = useRef<HTMLInputElement>(null)
+   const profiles = useProfiles((s) => s.profiles)
+-  const servers = useServers((s) => s.list)
+-  const friends = useFriends((s) => s.friends)
+ 
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
+@@ -88,19 +81,8 @@
+       { id: 'play:' + p.name, kind: 'build', title: t('Играть: {name}', { name: p.name }), words: p.version, run: () => (useLobby.getState().pick({ kind: 'build', name: p.name }), realLaunch(p.name)) },
+       { id: 'build:' + p.name, kind: 'build', title: t('Сборка: {name}', { name: p.name }), words: p.version, run: () => openBuildSettings(p.name) },
+     ])
+-    const svs: PaletteItem[] = servers.map((sv) => ({ id: 'server:' + sv.slug, kind: 'server', title: sv.name, run: () => openServerDetail(sv) }))
+-    const fr: PaletteItem[] = friends.map((f) => ({
+-      id: 'friend:' + f.userId,
+-      kind: 'friend',
+-      title: f.nickname || f.gameNick || '',
+-      words: f.gameNick || '',
+-      run: () => {
+-        setScreen('friends')
+-        void openChat(f.userId, f.nickname || '')
+-      },
+-    }))
+-    return [...builds, ...screens(), ...fr.filter((x) => x.title), ...svs, ...settings()]
+-  }, [open, profiles, servers, friends, t])
++    return [...builds, ...screens(), ...settings()]
++  }, [open, profiles, t])
+ 
+   const shown = useMemo(() => rankItems(items, query), [items, query])
+ 
+@@ -123,7 +105,7 @@
+           aria-expanded="true"
+           aria-controls="cmdkList"
+           aria-activedescendant={shown[active] ? 'cmdk-' + active : undefined}
+-          placeholder={t('Сборка, раздел, друг или настройка')}
++          placeholder="Build, screen or setting"
+           spellCheck={false}
+           autoComplete="off"
+           value={query}
+diff --git a/src/components/Titlebar.tsx b/src/components/Titlebar.tsx
+--- a/src/components/Titlebar.tsx
++++ b/src/components/Titlebar.tsx
+@@ -34,7 +34,7 @@
+     <div className={'titlebar' + (IS_MAC ? ' mac' : '')}>
+       <div className="tb-drag" data-tauri-drag-region="" style={{ flex: 1 }}></div>
+       <div className="tb-center">
+-        <img src="/millida-logo.svg" alt="" style={{ width: '22px', height: '22px', borderRadius: '6px' }} />
++        <img src="/purrlix-brand.png" alt="" style={{ width: '22px', height: '22px', borderRadius: '6px' }} />
+         <span className="tb-name">PURRLIX LAUNCHER</span>
+       </div>
+       {IS_MAC ? null : (
+diff --git a/src/components/Welcome.tsx b/src/components/Welcome.tsx
+--- a/src/components/Welcome.tsx
++++ b/src/components/Welcome.tsx
+@@ -150,7 +150,7 @@
+       ) : null}
+       <div className="welcome-body" aria-live="polite">
+         {first && phase === 'in' ? <Burst n={30} spread={320} seed={9} /> : null}
+-        <img className="welcome-logo" src="/millida-logo.svg" alt="" />
++        <img className="welcome-logo" src="/purrlix-brand.png" alt="" />
+         {localOnly && <span className="purrlix-welcome-brand">Purrlix Launcher</span>}
+         <span className="welcome-hi">{localOnly ? (first ? 'Welcome,' : 'Welcome back,') : first ? t('Добро пожаловать') : t('С возвращением,')}</span>
+         <b className="welcome-nick">{!localOnly && first ? 'to Purrlix' : nick || (localOnly ? 'Player' : t('игрок'))}</b>
+diff --git a/src/components/build/ModDownloader.tsx b/src/components/build/ModDownloader.tsx
+--- a/src/components/build/ModDownloader.tsx
++++ b/src/components/build/ModDownloader.tsx
+@@ -497,7 +497,7 @@
+             {((localOnly ? ['modrinth', 'curseforge'] : ['millida', 'modrinth', 'curseforge']) as Source[]).map((s) => (
+               <button key={s} type="button" className={'mdl-src-btn' + (source === s ? ' on' : '')} onClick={() => (setSource(s), setCur(null))}>
+                 {s === 'millida' ? (
+-                  <img src="/millida-logo.svg" alt="" />
++                  <img src="/purrlix-brand.png" alt="" />
+                 ) : s === 'modrinth' ? (
+                   <img src="https://modrinth.com/favicon.ico" alt="" />
+                 ) : (
+diff --git a/src/components/character/PurrlixFlatCosmetics.tsx b/src/components/character/PurrlixFlatCosmetics.tsx
+--- a/src/components/character/PurrlixFlatCosmetics.tsx
++++ b/src/components/character/PurrlixFlatCosmetics.tsx
+@@ -5,6 +5,6 @@
+   return LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot] === item.id).map((item) =>
+     item.slot === 'cape'
+       ? <span className="pw-flat-cape" key={item.id} aria-hidden="true" />
+-      : <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id} aria-hidden="true"><WardrobeArt slot={item.slot} color={item.tint} /></span>,
++      : <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id} data-item-id={item.id} aria-hidden="true"><WardrobeArt slot={item.slot} color={item.tint} itemId={item.id} /></span>,
+   )
+ }
+diff --git a/src/components/character/PurrlixWardrobe.tsx b/src/components/character/PurrlixWardrobe.tsx
+--- a/src/components/character/PurrlixWardrobe.tsx
++++ b/src/components/character/PurrlixWardrobe.tsx
+@@ -171,7 +171,7 @@
+     const next = addOutfit(outfits, {
+       skin: { url: skin.skin, slim: skin.slim },
+       cape: worn.cape ?? 'none',
+-      cosmetics: LOCAL_WARDROBE.filter((item) => item.slot !== 'cape' && worn[item.slot]).map((item) => ({ id: item.id, slot: item.slot })),
++      cosmetics: LOCAL_WARDROBE.filter((item) => item.slot !== 'cape' && worn[item.slot] === item.id).map((item) => ({ id: item.id, slot: item.slot })),
+     })
+     rememberOutfit(next)
+     setStatus('Launcher look saved.')
+@@ -191,7 +191,7 @@
+   }
+ 
+   const shown = preview ? { ...worn, [preview.slot]: preview.id } : worn
+-  const selected = LOCAL_WARDROBE.find((item) => item.slot === tab)
++  const items = LOCAL_WARDROBE.filter((item) => item.slot === tab)
+   return (
+     <section className={'screen pw-screen' + (on ? ' on' : '')} id="s-skins">
+       <div className="pw-layout">
+@@ -201,7 +201,7 @@
+           <PurrlixWardrobeStage skin={skin.skin} slim={skin.slim} worn={shown} emoteRun={emoteRun} face={face} />
+           <div className="pw-stage-footer">
+             <div className="pw-worn" aria-label="Equipped accessories">
+-              {LOCAL_WARDROBE.filter((i) => worn[i.slot]).map((i) => <button type="button" key={i.id} onClick={() => chooseTab(i.slot)} title={i.name} aria-label={i.name}><WardrobeArt slot={i.slot} color={i.tint} /></button>)}
++              {LOCAL_WARDROBE.filter((i) => worn[i.slot] === i.id).map((i) => <button type="button" key={i.id} onClick={() => chooseTab(i.slot)} title={i.name} aria-label={i.name}><WardrobeArt slot={i.slot} color={i.tint} itemId={i.id} /></button>)}
+             </div>
+             <button className="btn sm secondary" type="button" onClick={() => setFace(face === 'front' ? 'back' : 'front')}>{face === 'front' ? 'Show back' : 'Show front'}</button>
+           </div>
+@@ -210,20 +210,25 @@
+           <div className="pw-header">
+             <p className="pw-kicker">PURRLIX LOCKER</p>
+             <h2>Wardrobe</h2>
+-            <p>Wear accessories on your launcher character. Purrlix Pink, Amethyst Crown and Pixel Pack also appear locally in supported Purrlix Fabric worlds. Pixel Pack is hidden while a cape or chest armor is visible. Other items stay in the launcher.</p>
++            <p>Every Purrlix item is free and bundled with the launcher. Equip items here to wear them in the lobby. Items marked Minecraft · Local also work on your own screen in supported Purrlix Fabric worlds.</p>
+           </div>
+           <SectionBar sections={tabs} active={tab} onPick={chooseTab} />
+           <div role="tabpanel" aria-label={tabs.find((x) => x.key === tab)?.name} className="pw-content">
+-            {selected && (
+-              <>
+-                <article className="pw-item" data-equipped={worn[selected.slot] === selected.id}>
++            {items.length > 0 && <div className="pw-collection">
++              {items.map((selected) => (
++                <article className="pw-item" key={selected.id} data-item-id={selected.id} aria-label={selected.name} data-equipped={worn[selected.slot] === selected.id}>
+                   <div className="pw-art">
+-                    {selected.id === PURRLIX_CAPE_ID ? <span className="pw-cape-art" aria-label="Pink Purrlix cape" /> : <WardrobeArt slot={selected.slot} color={selected.tint} />}
++                    {selected.id === PURRLIX_CAPE_ID ? <span className="pw-cape-art" aria-label="Pink Purrlix cape" /> : <WardrobeArt slot={selected.slot} color={selected.tint} itemId={selected.id} />}
+                   </div>
+                   <div className="pw-item-copy">
+-                    <span className="pw-kicker">{worn[selected.slot] === selected.id ? 'EQUIPPED' : 'BUILT-IN · FREE'}</span>
++                    <div className="pw-item-tags">
++                      <span className="pw-kicker">FREE</span>
++                      <span>{gameItems.has(selected.id) ? 'Minecraft · Local' : 'Launcher only'}</span>
++                      {worn[selected.slot] === selected.id && <span className="pw-item-equipped">Equipped</span>}
++                    </div>
+                     <h3>{selected.name}</h3>
+                     <p>{selected.description}</p>
++                    {selected.id === PURRLIX_BACKPACK_ID && <p className="pw-game-note">Hidden in Minecraft while a cape or chest armor is visible.</p>}
+                     <div className="pw-actions">
+                       <button type="button" className="btn sm secondary" onClick={() => tryOn(selected)}>{selected.slot === 'emote' ? 'Play emote' : 'Preview'}</button>
+                       <button type="button" className="btn sm primary" onClick={() => equip(selected)}>{worn[selected.slot] === selected.id ? 'Remove' : 'Equip'}</button>
+@@ -231,8 +236,8 @@
+                     </div>
+                   </div>
+                 </article>
+-              </>
+-            )}
++              ))}
++            </div>}
+             {tab === 'looks' && (
+               <div className="pw-shelf">
+                 <button type="button" className="btn sm primary" onClick={saveLook}>Save current look</button>
+diff --git a/src/components/character/PurrlixWardrobeArt.tsx b/src/components/character/PurrlixWardrobeArt.tsx
+--- a/src/components/character/PurrlixWardrobeArt.tsx
++++ b/src/components/character/PurrlixWardrobeArt.tsx
+@@ -1,14 +1,16 @@
+-import type { WardrobeSlot } from '../../lib/purrlixWardrobe'
++import { PURRLIX_EMBER_ID, PURRLIX_PRISM_ID, type WardrobeSlot } from '../../lib/purrlixWardrobe'
+ 
+-export function WardrobeArt({ slot, color }: { slot: WardrobeSlot; color: string }) {
++export function WardrobeArt({ slot, color, itemId }: { slot: WardrobeSlot; color: string; itemId?: string }) {
+   const foreground = '#fff1fc'
+   const shadow = '#211235'
+   return (
+     <svg viewBox="0 0 32 32" fill={color} shapeRendering="crispEdges" aria-hidden="true">
+       {slot === 'head' && <><path d="M4 9h5v6h4V7h6v8h4V9h5v17H4z"/><path fill={shadow} d="M4 21h24v5H4z"/><path fill={foreground} d="M14 16h4v4h-4z"/></>}
+-      {slot === 'body' && <><path fill={shadow} d="M12 5h8v5h7v8h-4v8H9v-8H5v-8h7z"/><path d="M14 7h4v6h7v4h-6v6h-6v-6H7v-4h7z"/><path fill={foreground} d="M14 13h4v4h-4z"/></>}
++      {slot === 'body' && itemId === PURRLIX_PRISM_ID && <><path fill={shadow} d="M13 4h6v3h4v4h4v8h-4v4h-4v4h-6v-4H9v-4H5v-8h4V7h4z"/><path d="M13 8h6v4h4v6h-4v4h-6v-4H9v-6h4z"/><path fill={foreground} d="M13 10h3v6h-4v-4h1z"/></>}
++      {slot === 'body' && itemId !== PURRLIX_PRISM_ID && <><path fill={shadow} d="M12 5h8v5h7v8h-4v8H9v-8H5v-8h7z"/><path d="M14 7h4v6h7v4h-6v6h-6v-6H7v-4h7z"/><path fill={foreground} d="M14 13h4v4h-4z"/></>}
+       {slot === 'back' && <><path d="M10 6h12v3h4v18H6V9h4z"/><path fill={shadow} d="M9 11h14v6H9z"/><path fill={foreground} d="M12 20h8v3h-8z"/></>}
+-      {slot === 'pet' && <><path d="M14 3h4v6h8v4h3v11h-4v4H7v-4H3V13h3V9h8z"/><path fill={shadow} d="M9 15h14v8H9z"/><path fill={foreground} d="M11 17h3v3h-3zm7 0h3v3h-3zM14 3h4v3h-4z"/></>}
++      {slot === 'pet' && itemId === PURRLIX_EMBER_ID && <><path d="M13 2h4v5h4v4h4v4h5v7h-7v5H9v-5H2v-7h6v-4h5z"/><path fill={shadow} d="M10 14h12v10H10z"/><path fill={foreground} d="M12 16h3v3h-3zm5 0h3v3h-3zM13 8h4v4h-4z"/></>}
++      {slot === 'pet' && itemId !== PURRLIX_EMBER_ID && <><path d="M14 3h4v6h8v4h3v11h-4v4H7v-4H3V13h3V9h8z"/><path fill={shadow} d="M9 15h14v8H9z"/><path fill={foreground} d="M11 17h3v3h-3zm7 0h3v3h-3zM14 3h4v3h-4z"/></>}
+       {slot === 'emote' && <><path d="M13 7h5v9l3-3h4v4h3v8h-4v4H12v-3H8v-6h4v2h1z"/><path fill={foreground} d="M5 5h4v3H5zM3 10h5v3H3zM22 4h5v3h-5z"/></>}
+       {slot === 'cape' && <><path d="M9 4h14v24H9z"/><path fill={shadow} d="M9 25h14v3H9z"/><path fill={foreground} d="M12 9h8v8h-5v5h-3zm3 3v2h2v-2z"/></>}
+     </svg>
+diff --git a/src/components/lobby/PurrlixPublicServers.tsx b/src/components/lobby/PurrlixPublicServers.tsx
+--- a/src/components/lobby/PurrlixPublicServers.tsx
++++ b/src/components/lobby/PurrlixPublicServers.tsx
+@@ -1,7 +1,8 @@
+-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
++import { useEffect, useRef, useState, type FormEvent } from 'react'
+ import { Icon } from '../Icon'
+ import { pingServer } from '../../ipc/commands'
+ import { hasTauri } from '../../ipc/tauri'
++import { copyText } from '../../lib/clipboard'
+ import '../../styles/pixel/purrlix-public-servers.css'
+ 
+ type Server = { name: string; host: string; mark: string; tone: string }
+@@ -9,12 +10,14 @@
+   { name: 'Hypixel', host: 'mc.hypixel.net', mark: 'H', tone: 'gold' },
+   { name: 'DonutSMP', host: 'donutsmp.net', mark: 'D', tone: 'rose' },
+ ]
+-const MAX_OWN = 4
++const MAX_OWN = 20
+ const STORAGE_KEY = 'purrlix-home-servers-v1'
++const FAVORITES_KEY = 'purrlix-server-favorites-v1'
+ 
+ type ServerView = {
+   status: 'online' | 'unavailable'
+   players?: number
++  latency?: number
+   icon?: string
+ }
+ 
+@@ -66,112 +69,211 @@
+   if (/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(value.slice(png.length))) return value
+ }
+ 
++type Filter = 'all' | 'favorites' | 'saved'
++const filters: { id: Filter; title: string }[] = [
++  { id: 'all', title: 'All servers' },
++  { id: 'favorites', title: 'Favorites' },
++  { id: 'saved', title: 'Saved' },
++]
++
++function readFavorites() {
++  try {
++    const saved: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]')
++    if (Array.isArray(saved)) return new Set(saved.slice(0, MAX_OWN + PUBLIC_SERVERS.length).flatMap((item) => {
++      const address = typeof item === 'string' ? normalizeAddress(item) : undefined
++      return address ? [keyOf(address)] : []
++    }))
++  } catch {}
++  return new Set<string>()
++}
++
+ export function PurrlixPublicServers() {
+   const [desktop] = useState(hasTauri)
+   const [own, setOwn] = useState(readOwn)
++  const [favorites, setFavorites] = useState(readFavorites)
+   const [states, setStates] = useState<Record<string, ServerView>>({})
+   const [checking, setChecking] = useState<string[]>([])
++  const [filter, setFilter] = useState<Filter>('all')
++  const [query, setQuery] = useState('')
+   const [name, setName] = useState('')
+   const [ip, setIp] = useState('')
++  const [editing, setEditing] = useState<Server>()
+   const [error, setError] = useState('')
++  const [notice, setNotice] = useState('')
+   const dialog = useRef<HTMLDialogElement>(null)
+   const mounted = useRef(false)
+   const inFlight = useRef(new Set<string>())
+-
+-  const refresh = useCallback((entries: Server[]) => {
+-    if (!desktop || !mounted.current || document.hidden) return
+-    for (const { host } of entries) {
+-      if (inFlight.current.has(host)) continue
+-      inFlight.current.add(host)
+-      setChecking((prev) => [...prev, host])
+-      void pingServer(host).then((result): ServerView => {
+-        // Native ping uses zero for a missing count. Only display zero if
+-        // the server also returned a positive capacity.
+-        const players = Number.isSafeInteger(result.online) && result.online >= 0 &&
+-          (result.online > 0 || result.max > 0) ? result.online : undefined
+-        return { status: 'online', players, icon: safeIcon(result.favicon) }
+-      }).catch((): ServerView => ({ status: 'unavailable' })).then((next) => {
+-        inFlight.current.delete(host)
+-        if (!mounted.current) return
+-        setStates((prev) => ({ ...prev, [host]: { ...next, icon: next.icon || prev[host]?.icon } }))
+-        setChecking((prev) => prev.filter((address) => address !== host))
+-      })
+-    }
+-  }, [desktop])
++  const search = query.trim().toLowerCase()
++  const all = [...PUBLIC_SERVERS, ...own]
++  const visible = all.filter((server) =>
++    (filter === 'all' || (filter === 'favorites' ? favorites.has(keyOf(server.host)) : server.tone === 'custom'))
++    && (!search || server.name.toLowerCase().includes(search) || server.host.includes(search)),
++  )
+ 
+   useEffect(() => {
+     mounted.current = true
+-    if (desktop) void refresh(PUBLIC_SERVERS)
+-    const timer = desktop ? window.setInterval(() => refresh(PUBLIC_SERVERS), 60_000) : undefined
+-    return () => {
+-      mounted.current = false
+-      if (timer !== undefined) window.clearInterval(timer)
+-    }
+-  }, [desktop, refresh])
++    return () => { mounted.current = false }
++  }, [])
++
++  function check(server: Server) {
++    const { host } = server
++    if (!desktop || !mounted.current || document.hidden || inFlight.current.has(host)) return
++    inFlight.current.add(host)
++    setChecking((prev) => [...prev, host])
++    void pingServer(host).then((result): ServerView => {
++      const players = Number.isSafeInteger(result.online) && result.online >= 0 &&
++        (result.online > 0 || result.max > 0) ? result.online : undefined
++      const latency = Number.isSafeInteger(result.ms) && result.ms >= 0 ? result.ms : undefined
++      return { status: 'online', players, latency, icon: safeIcon(result.favicon) }
++    }).catch((): ServerView => ({ status: 'unavailable' })).then((next) => {
++      inFlight.current.delete(host)
++      if (!mounted.current) return
++      setStates((prev) => ({ ...prev, [host]: { ...next, icon: next.icon || prev[host]?.icon } }))
++      setChecking((prev) => prev.filter((address) => address !== host))
++    })
++  }
+ 
+   function save(entries: Server[]) {
+     setOwn(entries)
+-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.map(({ name, host }) => ({ name, host })))) } catch {}
+-  }
+-
+-  function add(event: FormEvent<HTMLFormElement>) {
++    try {
++      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries.map(({ name, host }) => ({ name, host }))))
++    } catch { setNotice('Saved for this session only. Device storage is unavailable.') }
++  }
++
++  function saveFavorites(next: Set<string>) {
++    setFavorites(next)
++    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next])) }
++    catch { setNotice('Favorites could not be saved to device storage.') }
++  }
++
++  function flipFavorite(server: Server) {
++    const next = new Set(favorites)
++    const key = keyOf(server.host)
++    if (next.has(key)) next.delete(key)
++    else next.add(key)
++    saveFavorites(next)
++  }
++
++  function remove(server: Server) {
++    setNotice(server.name + ' removed.')
++    save(own.filter((entry) => entry.host !== server.host))
++    if (favorites.has(keyOf(server.host))) {
++      const next = new Set(favorites)
++      next.delete(keyOf(server.host))
++      saveFavorites(next)
++    }
++  }
++
++  function submit(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault()
+-    if (own.length >= MAX_OWN) { setError('Remove a saved server before adding another.'); return }
++    if (!editing && own.length >= MAX_OWN) { setError('Remove a saved server before adding another.'); return }
+     const entry = ownEntry(name, ip)
+     if (!entry) { setError('Enter a name and a valid Java server address, such as play.example.com:25565.'); return }
+-    if ([...PUBLIC_SERVERS, ...own].some((server) => keyOf(server.host) === keyOf(entry.host))) {
++    if (all.some((server) => server.host !== editing?.host && keyOf(server.host) === keyOf(entry.host))) {
+       setError('That server is already listed.')
+       return
+     }
+-    save([...own, entry])
++    setNotice(entry.name + ' saved on this device.')
++    save(editing ? own.map((server) => server.host === editing.host ? entry : server) : [...own, entry])
++    if (editing && keyOf(editing.host) !== keyOf(entry.host) && favorites.has(keyOf(editing.host))) {
++      const next = new Set(favorites)
++      next.delete(keyOf(editing.host))
++      next.add(keyOf(entry.host))
++      saveFavorites(next)
++    }
++    if (!editing) { setFilter('saved'); setQuery('') }
+     dialog.current?.close()
+-    refresh([entry])
+-  }
+-
+-  function openAdd() {
++  }
++
++  function openForm(server?: Server) {
++    setEditing(server)
+     setError('')
+-    setName('')
+-    setIp('')
++    setName(server?.name || '')
++    setIp(server?.host || '')
+     dialog.current?.showModal()
+   }
+ 
++  async function copy(server: Server) {
++    const ok = await copyText(server.host)
++    if (mounted.current) setNotice(ok ? 'Address copied: ' + server.host : 'Copy failed. You can select and copy the address on the card.')
++  }
++
+   return (
+-    <aside className="purrlix-public-servers" aria-label="Minecraft servers">
+-      <header>
+-        <div><p>JAVA MULTIPLAYER</p><h2>My Servers</h2></div>
+-        <div className="purrlix-server-actions">
+-          <button className="btn sm secondary purrlix-server-add" type="button" onClick={openAdd}
+-            disabled={own.length >= MAX_OWN}>+ Add server</button>
+-          {desktop && <button className="btn sm secondary purrlix-server-refresh" type="button" disabled={checking.length > 0}
+-            onClick={() => refresh([...PUBLIC_SERVERS, ...own])} aria-label="Refresh server status" title="Refresh server status">↻</button>}
++    <div className="purrlix-public-servers">
++      <header className="purrlix-servers-hero">
++        <div className="purrlix-servers-hero-art" aria-hidden="true"><i /><i /><i /></div>
++        <div className="purrlix-servers-hero-copy">
++          <p>JAVA MULTIPLAYER</p>
++          <h1>Servers</h1>
++          <span>Find an address, save your favorites, and join from Minecraft Multiplayer.</span>
+         </div>
++        <button className="btn sm primary" type="button" onClick={() => openForm()} disabled={own.length >= MAX_OWN}>
++          <Icon id="i-plus" /> Add server
++        </button>
+       </header>
+-      <ul aria-live="polite">
+-        {[...PUBLIC_SERVERS, ...own].map((server) => {
+-          const state = states[server.host]
+-          const status = checking.includes(server.host) ? 'Checking…' : state?.status === 'online' ? 'Online' : state || !desktop ? 'Unavailable' : 'Not checked'
++      <div className="purrlix-servers-controls">
++        <nav aria-label="Server filters">
++          {filters.map(({ id, title }) => <button key={id} className={'btn sm ' + (filter === id ? 'primary' : 'secondary')}
++            type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{title}</button>)}
++        </nav>
++        <label className="purrlix-server-search">
++          <Icon id="i-search" />
++          <input type="search" aria-label="Search servers" placeholder="Search server or IP" maxLength={120} value={query}
++            onChange={(event) => setQuery(event.currentTarget.value)} />
++        </label>
++      </div>
++      <p className="purrlix-server-notice" role="status">{notice || (desktop
++        ? 'Status checks only run when you request one.'
++        : 'Open the Windows launcher to check live status.')}</p>
++      <ul className="purrlix-server-grid" aria-label="Server cards">
++        {visible.map((server) => {
++          const live = states[server.host]
++          const pending = checking.includes(server.host)
++          const online = live?.status === 'online'
++          const favorite = favorites.has(keyOf(server.host))
++          const saved = server.tone === 'custom'
++          const status = pending ? 'Checking…' : online ? 'Online' : live ? 'Unavailable' : 'Not checked'
+           return (
+-            <li key={server.host}>
+-              <span className={'purrlix-server-icon ' + server.tone} aria-hidden="true">
+-                <b>{server.mark}</b>
+-                {state?.icon && <img key={state.icon} src={state.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} />}
+-              </span>
+-              <span className="purrlix-server-desc"><strong>{server.name}</strong><code>{server.host}</code></span>
+-              <span className="purrlix-server-status" data-live={status === 'Online'}>
+-                <strong><i />{status}</strong>
+-                {status === 'Online' && <small>{state.players === undefined ? 'Count unavailable' : state.players.toLocaleString('en-US') + ' players'}</small>}
+-              </span>
+-              {server.tone === 'custom' && <button type="button" className="purrlix-server-remove"
+-                onClick={() => save(own.filter((entry) => entry.host !== server.host))} aria-label={'Remove ' + server.name}
+-                title={'Remove ' + server.name}><Icon id="i-x" /></button>}
++            <li className="purrlix-server-card" data-tone={server.tone} key={server.host}>
++              <div className="purrlix-server-card-art">
++                <span className="purrlix-server-icon" aria-hidden="true">
++                  <b>{server.mark}</b>
++                  {live?.icon && <img key={live.icon} src={live.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} />}
++                </span>
++                <span className="purrlix-server-badge">{saved ? 'Saved' : 'Featured'}</span>
++                <button type="button" className="purrlix-server-favorite" aria-label={'Favorite ' + server.name}
++                  title={favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={favorite}
++                  onClick={() => flipFavorite(server)}>{favorite ? '★' : '☆'}</button>
++              </div>
++              <div className="purrlix-server-card-content">
++                <h2>{server.name}</h2>
++                <div className="purrlix-server-address"><span>IP / ADDRESS</span><code>{server.host}</code></div>
++                <div className="purrlix-server-status" data-live={online && !pending} role="status">
++                  <span><i />{status}</span>
++                  {online && !pending && <small>{live.players === undefined ? 'Player count unavailable' : live.players.toLocaleString('en-US') + ' players'}
++                    {live.latency !== undefined ? ' · ' + live.latency + ' ms' : ''}</small>}
++                </div>
++                <div className="purrlix-server-card-actions">
++                  <button type="button" className="btn sm primary" aria-label={'Copy IP for ' + server.name}
++                    onClick={() => void copy(server)}><Icon id="i-copy" /> Copy IP</button>
++                  {desktop && <button type="button" className="btn sm secondary" aria-label={'Check status for ' + server.name}
++                    disabled={pending} onClick={() => check(server)}>{pending ? 'Checking…' : 'Check status'}</button>}
++                  {saved && <button type="button" className="btn sm secondary" aria-label={'Edit ' + server.name}
++                    title="Edit server" onClick={() => openForm(server)}><Icon id="i-edit" /></button>}
++                  {saved && <button type="button" className="btn sm secondary" aria-label={'Remove ' + server.name}
++                    title="Remove saved server" onClick={() => remove(server)}><Icon id="i-x" /></button>}
++                </div>
++              </div>
+             </li>
+           )
+         })}
+       </ul>
+-      {!desktop && <small className="purrlix-server-note"><Icon id="i-globe" /> Live counts require the desktop app.</small>}
++      {visible.length === 0 && <div className="purrlix-servers-empty">
++        {search ? 'No servers match your search.' : filter === 'favorites' ? 'Star a server to find it here.' : 'No saved servers yet. Add your first address.'}
++      </div>}
+       <dialog ref={dialog} className="purrlix-server-dialog" aria-labelledby="purrlix-server-dialog-title">
+-        <form onSubmit={add}>
+-          <h2 id="purrlix-server-dialog-title">Add a Minecraft server</h2>
++        <form onSubmit={submit}>
++          <h2 id="purrlix-server-dialog-title">{editing ? 'Edit saved server' : 'Add a Minecraft server'}</h2>
+           <p>Save a Java server address on this device. This does not create or join a server.</p>
+           <label>Server name <input autoFocus maxLength={32} value={name} onChange={(e) => setName(e.target.value)} required /></label>
+           <label>Server address <input autoCapitalize="none" spellCheck={false} maxLength={253} placeholder="play.example.com:25565"
+@@ -183,6 +285,6 @@
+           </footer>
+         </form>
+       </dialog>
+-    </aside>
++    </div>
+   )
+ }
+diff --git a/src/lib/purrlixCosmeticModel.ts b/src/lib/purrlixCosmeticModel.ts
+--- a/src/lib/purrlixCosmeticModel.ts
++++ b/src/lib/purrlixCosmeticModel.ts
+@@ -1,6 +1,6 @@
+ import { BoxGeometry, Group, Mesh, MeshLambertMaterial } from 'three'
+ import type { CosmeticAnchorName, SkinViewEngine } from '../vendor/mine3d'
+-import { PURRLIX_CAPE_URL, type LocalLook, type WardrobeSlot } from './purrlixWardrobe'
++import { PURRLIX_CAPE_URL, PURRLIX_EMBER_ID, PURRLIX_PRISM_ID, type LocalLook, type WardrobeSlot } from './purrlixWardrobe'
+ 
+ export function localCosmeticPieces(worn: LocalLook) {
+   const items: Array<{ group: Group; anchor: CosmeticAnchorName }> = []
+@@ -8,6 +8,7 @@
+   const group = (slot: Exclude<WardrobeSlot, 'cape' | 'emote'>, anchor: CosmeticAnchorName) => {
+     const result = new Group()
+     result.name = 'purrlix-local-' + slot
++    result.userData.wardrobeItem = worn[slot]
+     items.push({ group: result, anchor })
+     return result
+   }
+@@ -17,6 +18,7 @@
+     const m = new Mesh(new BoxGeometry(w, h, d), material)
+     m.position.set(x, y, z)
+     g.add(m)
++    return m
+   }
+   if (worn.head) {
+     const g = group('head', 'head')
+@@ -29,9 +31,16 @@
+   }
+   if (worn.body) {
+     const g = group('body', 'body')
+-    cube(g, 2.6, 2.6, .5, 1.45, 2.5, 2.4, 0x3e2853)
+-    cube(g, .9, 3.3, .55, 1.45, 2.5, 2.78, 0xffbf5c)
+-    cube(g, 3.3, .9, .55, 1.45, 2.5, 2.78, 0xffcf7c)
++    if (worn.body === PURRLIX_PRISM_ID) {
++      cube(g, 2.5, 2.5, .6, 1.4, 2.52, 2.42, 0x395879).rotation.z = Math.PI / 4
++      cube(g, 2.05, 2.05, .6, 1.4, 2.52, 2.63, 0x96e9e8).rotation.z = Math.PI / 4
++      cube(g, 1.4, 1.4, .35, 1.4, 2.52, 2.99, 0x48d2ac).rotation.z = Math.PI / 4
++      cube(g, .55, .55, .12, 1.12, 2.8, 3.2, 0xc7fff1).rotation.z = Math.PI / 4
++    } else {
++      cube(g, 2.6, 2.6, .5, 1.45, 2.5, 2.4, 0x3e2853)
++      cube(g, .9, 3.3, .55, 1.45, 2.5, 2.78, 0xffbf5c)
++      cube(g, 3.3, .9, .55, 1.45, 2.5, 2.78, 0xffcf7c)
++    }
+   }
+   if (worn.back) {
+     const g = group('back', 'body')
+@@ -46,11 +55,23 @@
+   if (worn.pet) {
+     const g = group('pet', 'root')
+     g.position.set(12, 2, 1.6)
+-    cube(g, 4.5, 4.2, 3.6, 0, 0, 0, 0x58b9ce)
+-    cube(g, 3.4, 2.4, .3, 0, 0, 1.9, 0x34325f)
+-    for (const x of [-.9, .9]) cube(g, .5, .75, .25, x, .15, 2.12, 0xc1fcf3)
+-    cube(g, .5, 1.5, .5, 0, 2.55, 0, 0x9366c7)
+-    cube(g, 1.2, .9, .9, 0, 3.45, 0, 0xffd584)
++    if (worn.pet === PURRLIX_EMBER_ID) {
++      cube(g, 3.4, 3.2, 3.2, 0, 0, 0, 0xcd5c44)
++      cube(g, 2.65, 2.3, .45, 0, .08, 1.55, 0x843b47)
++      cube(g, 2.2, 1.2, 2.4, 0, 1.9, .15, 0xffac56)
++      cube(g, 1.15, 1.55, 1.5, -.38, 3.05, .05, 0xffdc76)
++      cube(g, .65, .8, .9, -.58, 4.1, .05, 0xffefa2)
++      for (const side of [-1, 1]) {
++        cube(g, .55, .65, .2, side * .64, .25, 1.86, 0xfff0bc)
++        cube(g, 1.42, 1.15, 1.25, side * 2.08, .1, -.15, 0xf48b53).rotation.z = side * -0.4
++      }
++    } else {
++      cube(g, 4.5, 4.2, 3.6, 0, 0, 0, 0x58b9ce)
++      cube(g, 3.4, 2.4, .3, 0, 0, 1.9, 0x34325f)
++      for (const x of [-.9, .9]) cube(g, .5, .75, .25, x, .15, 2.12, 0xc1fcf3)
++      cube(g, .5, 1.5, .5, 0, 2.55, 0, 0x9366c7)
++      cube(g, 1.2, .9, .9, 0, 3.45, 0, 0xffd584)
++    }
+   }
+   return { items, materials }
+ }
+diff --git a/src/lib/purrlixWardrobe.test.ts b/src/lib/purrlixWardrobe.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/purrlixWardrobe.test.ts
+@@ -0,0 +1,45 @@
++import { describe, expect, test } from 'bun:test'
++import {
++  LOCAL_WARDROBE, PURRLIX_CAPE_ID, PURRLIX_CROWN_ID, PURRLIX_BACKPACK_ID, PURRLIX_EMBER_ID, PURRLIX_PRISM_ID,
++  launchBackpackPreference, launchCapePreference, launchCrownPreference, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook,
++} from './purrlixWardrobe'
++
++const memoryStore = () => {
++  const data = new Map<string, string>()
++  return { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value) } }
++}
++
++describe('built-in Purrlix wardrobe', () => {
++  test('keeps one recognized item per slot and migrates the old cape without exposing its name', () => {
++    const original = { cape: 'millida', pet: PURRLIX_EMBER_ID, body: PURRLIX_PRISM_ID, head: PURRLIX_EMBER_ID, stranger: 'store-item' }
++    expect(parseLocalLook(original)).toEqual({ cape: PURRLIX_CAPE_ID, pet: PURRLIX_EMBER_ID, body: PURRLIX_PRISM_ID })
++  })
++
++  test('selects the new option in the same slot and persists per local account', () => {
++    const store = memoryStore()
++    const prism = LOCAL_WARDROBE.find((item) => item.id === PURRLIX_PRISM_ID)!
++    const next = toggleLocalItem({ body: 'purrlix-badge', pet: PURRLIX_EMBER_ID }, prism)
++    expect(next).toEqual({ body: PURRLIX_PRISM_ID, pet: PURRLIX_EMBER_ID })
++    expect(writeLocalLook('one', next, store)).toBe(true)
++    expect(readLocalLook('one', store)).toEqual(next)
++    expect(readLocalLook('two', store)).toEqual({})
++    expect(toggleLocalItem(next, prism)).toEqual({ pet: PURRLIX_EMBER_ID })
++  })
++
++  test('launcher-only options do not change native equip, and removals stay explicitly off', () => {
++    const store = memoryStore()
++    const gameLook = { cape: PURRLIX_CAPE_ID, head: PURRLIX_CROWN_ID, back: PURRLIX_BACKPACK_ID }
++    const look = { ...gameLook, body: PURRLIX_PRISM_ID, pet: PURRLIX_EMBER_ID }
++    const assertGame = (cape: 'PURRLIX_PINK' | 'OFF' | undefined, equipment: boolean | undefined) => {
++      expect(launchCapePreference('one', store)).toBe(cape)
++      expect(launchCrownPreference('one', store)).toBe(equipment)
++      expect(launchBackpackPreference('one', store)).toBe(equipment)
++    }
++    assertGame(undefined, undefined)
++    expect(writeLocalLook('one', look, store)).toBe(true)
++    assertGame('PURRLIX_PINK', true)
++    expect(writeLocalLook('one', { body: PURRLIX_PRISM_ID }, store)).toBe(true)
++    assertGame('OFF', false)
++    expect(readLocalLook('one', store)).toEqual({ body: PURRLIX_PRISM_ID })
++  })
++})
+diff --git a/src/lib/purrlixWardrobe.ts b/src/lib/purrlixWardrobe.ts
+--- a/src/lib/purrlixWardrobe.ts
++++ b/src/lib/purrlixWardrobe.ts
+@@ -3,6 +3,8 @@
+ export const PURRLIX_CAPE_ID = 'purrlix-pink'
+ export const PURRLIX_CROWN_ID = 'purrlix-crown'
+ export const PURRLIX_BACKPACK_ID = 'purrlix-pack'
++export const PURRLIX_PRISM_ID = 'purrlix-prism'
++export const PURRLIX_EMBER_ID = 'purrlix-ember'
+ 
+ export type WardrobeSlot = 'cape' | 'head' | 'body' | 'back' | 'pet' | 'emote'
+ export interface LocalItem {
+@@ -17,8 +19,10 @@
+   { id: PURRLIX_CAPE_ID, slot: 'cape', name: 'Purrlix Pink', description: 'Pink pixel cape with the Purrlix P.', tint: '#f88fda' },
+   { id: PURRLIX_CROWN_ID, slot: 'head', name: 'Amethyst Crown', description: 'A midnight crown tipped with amethyst.', tint: '#c58bff' },
+   { id: 'purrlix-badge', slot: 'body', name: 'Star Badge', description: 'A bright pixel badge for your chest.', tint: '#ffd37b' },
++  { id: PURRLIX_PRISM_ID, slot: 'body', name: 'Prism Pin', description: 'A mint crystal pin with a silver pixel frame.', tint: '#8ef6d4' },
+   { id: PURRLIX_BACKPACK_ID, slot: 'back', name: 'Pixel Pack', description: 'A two-tone explorer backpack.', tint: '#63d9d7' },
+   { id: 'purrlix-orbit', slot: 'pet', name: 'Orbit Buddy', description: 'A tiny hovering cube with a star antenna.', tint: '#93e7f3' },
++  { id: PURRLIX_EMBER_ID, slot: 'pet', name: 'Ember Buddy', description: 'A small flame sprite with copper wings.', tint: '#ffa868' },
+   { id: 'purrlix-salute', slot: 'emote', name: 'Star Salute', description: 'Wave to the wardrobe camera.', tint: '#f9b4e3' },
+ ]
+ 
+diff --git a/src/modals/Onboarding.tsx b/src/modals/Onboarding.tsx
+--- a/src/modals/Onboarding.tsx
++++ b/src/modals/Onboarding.tsx
+@@ -32,7 +32,7 @@
+   return (
+     <>
+       <div className="onb-hero">
+-        <img src="/millida-logo.svg" alt="" />
++        <img src="/purrlix-brand.png" alt="" />
+         <div>
+           <h3>{nick ? t('Привет, {nick}!', { nick }) : t('Привет!')}</h3>
+         </div>
+diff --git a/src/modals/Settings.tsx b/src/modals/Settings.tsx
+--- a/src/modals/Settings.tsx
++++ b/src/modals/Settings.tsx
+@@ -233,7 +233,7 @@
+ /** Ядро читает этот ключ при запуске игры: engine/game/livelog.rs, HIDE_NICK_PREF. */
+ const LOG_HIDE_NICK_PREF = 'm-log-hide-nick'
+ 
+-export function Settings({ on }: { on: boolean }) {
++export function Settings({ on, localOnly = false }: { on: boolean; localOnly?: boolean }) {
+   const t = useT()
+   const market = useMarket()
+   const [sec, setSecState] = useState<SecId>(initialSec)
+@@ -317,14 +317,14 @@
+         .then((b) => setCacheMb(Math.round(b / 1024 / 1024)))
+         .catch(() => setCacheMb(0))
+     void overlayState().then(setOverlay).catch(() => {})
+-    void millidaModEnabled().then(setModOn).catch(() => {})
++    if (!localOnly) void millidaModEnabled().then(setModOn).catch(() => {})
+     void autoTuneGlobal().then(setAutoRam).catch(() => {})
+     void listJavaRuntimes().then(setJavas).catch(() => {})
+     void defaultJava().then(setJavaDef).catch(() => {})
+     void javaMajors()
+       .then((m) => m.length && setMajors(m))
+       .catch(() => {})
+-  }, [on])
++  }, [on, localOnly])
+ 
+   useEffect(() => {
+     const want = toSec(wantTab as SettingsTab | null)
+@@ -348,9 +348,9 @@
+   const privacy = usePrivacy()
+   const hasMillida = useHasMillida()
+   useEffect(() => {
+-    if (!on || !hasMillida) return
++    if (!on || !hasMillida || localOnly) return
+     void loadPrivacy(true)
+-  }, [on, hasMillida])
++  }, [on, hasMillida, localOnly])
+ 
+   const pickDuoInvites = (value: DuoInvites) => {
+     if (value === privacy.settings.duoInvites || privacy.saving === 'duoInvites') return
+@@ -628,6 +628,7 @@
+             }}
+           />
+         </Row>
++        {!localOnly && <>
+         <Row title={t('Подсказка «Теперь хватает»')} hint={t('В магазине, когда рубинов хватает на вещь из «Хочу»')} keys="уведомления магазин хочу хватает рубины">
+           <Toggle
+             label={t('Подсказка «Теперь хватает»')}
+@@ -650,6 +651,7 @@
+             }}
+           />
+         </Row>
++        </>}
+         <Row title={t('Сколько висит карточка')} keys="время уведомления секунды">
+           <Segs<number>
+             value={overlay.cardMs}
+@@ -827,6 +829,7 @@
+ 
+   const game = (
+     <>
++      {!localOnly && <>
+       <Group title={t('Скин')}>
+         <Row title={t('Откуда брать скин')} keys="скины плащи лицензия millida mojang">
+           <Segs<SkinSource>
+@@ -883,6 +886,12 @@
+         </Row>
+       </Group>
+ 
++      </>}
++      {localOnly && <Group title="Purrlix cosmetics">
++        <Row title="Free wardrobe" hint="Edit your skin and local cosmetics" keys="free cosmetic wardrobe cape skin">
++          <button type="button" className="btn sm secondary" onClick={() => useUi.getState().setScreen('skins')}>Open Cosmetics</button>
++        </Row>
++      </Group>}
+       <Group title={t('Во время игры')}>
+         {/* Память — у каждой сборки своя: из настроек ведём в параметры выбранной сборки. */}
+         <Row title={t('Память (RAM)')} hint={t('У каждой сборки своя')} keys="memory ram озу оперативная память выделить гигабайт java heap">
+@@ -1128,16 +1137,19 @@
+         ))}
+       </Group>
+ 
++      {!localOnly && <>
+       <Block keys="облако облачный профиль синхронизация сборки выгрузить забрать">
+         <Group title={t('Облако')}>
+           <CloudSync />
+         </Group>
+       </Block>
++      </>}
+     </>
+   )
+ 
+   const account = (
+     <>
++      {!localOnly && <>
+       {millidaAcc ? (
+         <Group>
+           <Row title={t('Баланс')} hint={balanceText() ?? '—'} keys="кошелёк деньги пополнить рубли">
+@@ -1199,6 +1211,7 @@
+         </Group>
+       ) : null}
+ 
++      </>}
+       <Group title={t('Снаружи')}>
+         <Row title={t('Активность в Discord')} keys="дискорд статус rich presence приватность">
+           <Toggle
+@@ -1213,6 +1226,7 @@
+             }}
+           />
+         </Row>
++        {!localOnly && <>
+         <Row title={t('Статистика использования')} hint={t('Версия, железо, вылеты, клики. Без паролей и файлов')} keys="телеметрия данные приватность анонимная статистика">
+           <Toggle
+             id="setTelemetry"
+@@ -1225,6 +1239,7 @@
+             }}
+           />
+         </Row>
++        </>}
+       </Group>
+     </>
+   )
+@@ -1233,7 +1248,7 @@
+     <>
+       <Block keys="версия обновление обновить проверить">
+         <div className="s2-hero">
+-          <img src="/millida-logo.svg" alt="" width={48} height={48} />
++          <img src="/purrlix-brand.png" alt="" width={48} height={48} />
+           <span className="s2-hero-txt">
+             <b>Purrlix Launcher</b>
+             <small>
+@@ -1246,7 +1261,7 @@
+                   : t('Версия приложения')}
+             </small>
+           </span>
+-          {upd ? (
++          {localOnly ? null : upd ? (
+             <button
+               className="btn md primary"
+               disabled={updBusy}
+@@ -1283,7 +1298,7 @@
+         <Row title={t('Собран на GitHub')} hint={ver ? 'v' + ver : undefined} keys="github исходный код открытый безопасность вирус проверить сборка">
+           <button
+             className="btn md secondary"
+-            onClick={() => void openUrl('https://github.com/millida/launcher/releases' + (ver ? '/tag/v' + ver : '')).catch(() => {})}
++            onClick={() => void openUrl(localOnly ? 'https://github.com/purrlix/launcher/actions' : 'https://github.com/millida/launcher/releases' + (ver ? '/tag/v' + ver : '')).catch(() => {})}
+           >
+             {t('Открыть')}
+           </button>
+@@ -1293,6 +1308,7 @@
+             {t('Открыть')}
+           </button>
+         </Row>
++        {!localOnly && <>
+         <Row title={t('Тестовые версии')} hint={t('Лаунчер и мод Millida раньше всех, бывают поломки')} keys="бета тестирование обновления раньше мод">
+           <Toggle
+             label={t('Тестовые версии')}
+@@ -1304,6 +1320,7 @@
+             }}
+           />
+         </Row>
++        </>}
+         <Row title={t('Запускать вместе с системой')} hint={t('Сразу в трей')} keys="автозапуск автозагрузка система windows трей включение">
+           <Toggle
+             label={t('Запускать вместе с системой')}
+diff --git a/src/screens/Login.tsx b/src/screens/Login.tsx
+--- a/src/screens/Login.tsx
++++ b/src/screens/Login.tsx
+@@ -35,7 +35,7 @@
+     <div className="login-form lg2-card">
+       <LangPicker className="lg2-lang" />
+       <div className="login-logo">
+-        <img src="/millida-logo.svg" alt="" width={56} height={56} />
++        <img src="/purrlix-brand.png" alt="" width={56} height={56} />
+       </div>
+       <h1>Purrlix Launcher</h1>
+       <p className="sub">Choose a Local or Microsoft account.</p>
+@@ -138,7 +138,7 @@
+         <div className="login-form lg2-card">
+           <LangPicker className="lg2-lang" />
+           <div className="login-logo">
+-            <img src="/millida-logo.svg" alt="" width={56} height={56} />
++            <img src="/purrlix-brand.png" alt="" width={56} height={56} />
+           </div>
+           <h1>{t('Вход в Millida')}</h1>
+           {/* Одна строка вместо абзаца: остальное показывает сам поток входа —
+diff --git a/src/screens/PurrlixServers.tsx b/src/screens/PurrlixServers.tsx
+--- a/src/screens/PurrlixServers.tsx
++++ b/src/screens/PurrlixServers.tsx
+@@ -1,17 +1,9 @@
+ import { PurrlixPublicServers } from '../components/lobby/PurrlixPublicServers'
+-import '../styles/pixel/purrlix-tools.css'
+ 
+ export function PurrlixServers() {
+   return (
+-    <section className="screen on purrlix-tools-page" aria-label="My Servers">
+-      <div className="purrlix-tools-wrap">
+-        <div className="purrlix-tools-title">
+-          <p className="purrlix-tools-eyebrow">MULTIPLAYER</p>
+-          <h1>Servers</h1>
+-          <p>See server status and keep your favorite Minecraft Java addresses in one place.</p>
+-        </div>
+-        <PurrlixPublicServers />
+-      </div>
++    <section className="screen on purrlix-servers-page" aria-label="Servers">
++      <PurrlixPublicServers />
+     </section>
+   )
+ }
+diff --git a/src/screens/registry.ts b/src/screens/registry.ts
+--- a/src/screens/registry.ts
++++ b/src/screens/registry.ts
+@@ -96,6 +96,8 @@
+   return weak ? todo.slice(0, WEAK_PRELOAD) : todo
+ }
+ 
++const LOCAL_PRELOAD: readonly ScreenId[] = ['play', 'myservers', 'skins', 'hud', 'settings', 'mods']
++
+ let preloading = false
+ 
+ /**
+@@ -105,13 +107,16 @@
+  * 3 с полной тишины; по одному экрану, между ними — свободный кадр и пауза; на слабом
+  * ПК — только два самых вероятных. Нажатие в ходе работы сдвигает следующий шаг дальше.
+  */
+-export function preloadScreens(current: () => ScreenId, weak: () => boolean = () => false): void {
++export function preloadScreens(current: () => ScreenId, weak: () => boolean = () => false, localOnly = false): void {
+   if (preloading) return
+   preloading = true
+   void (async () => {
+     await afterFirstInteraction()
+     await idle(PRELOAD_QUIET_MS, PRELOAD_QUIET_MS * 5)
+-    for (const id of preloadPlan(current(), weak())) {
++    const currentScreen = current()
++    const localTodo = LOCAL_PRELOAD.filter((id) => id !== currentScreen && !started.has(id))
++    const plan = localOnly ? (weak() ? localTodo.slice(0, WEAK_PRELOAD) : localTodo) : preloadPlan(currentScreen, weak())
++    for (const id of plan) {
+       preloadScreen(id)
+       // Чанк и его CSS разбираются; следующий — только когда окно снова свободно.
+       await idle(PRELOAD_GAP_MS, PRELOAD_GAP_MS * 8)
+diff --git a/src/styles/pixel/purrlix-public-servers.css b/src/styles/pixel/purrlix-public-servers.css
+--- a/src/styles/pixel/purrlix-public-servers.css
++++ b/src/styles/pixel/purrlix-public-servers.css
+@@ -1,37 +1,170 @@
+-.purrlix-public-servers { position:relative; width:min(100%,620px); padding:13px; color:#fff; background:#1d152eea; border:2px solid #7c62ac; box-shadow:0 6px 0 #180f2e,0 12px 24px #140c3038; }
+-.purrlix-public-servers header { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:10px; }
+-.purrlix-public-servers header p { color:#d3b9ff; font-size:9px; font-weight:800; letter-spacing:.13em; margin:0 0 3px; }
+-.purrlix-public-servers h2 { color:#fff; font-size:19px; line-height:1.1; margin:0; font-weight:900; }
+-.purrlix-public-servers .btn.purrlix-server-refresh { width:34px; padding-inline:0; font-size:20px; }
+-.purrlix-public-servers ul { display:grid; gap:7px; padding:0; margin:0; list-style:none; }
+-.purrlix-public-servers li { display:flex; align-items:center; gap:8px; padding:7px; min-width:0; background:#2d2242; border:1px solid #4a3863; }
+-.purrlix-server-icon { position:relative; display:grid; place-items:center; width:33px; height:33px; flex:none; color:#ffe7a8; background:#674423; font-size:18px; line-height:1; }
+-.purrlix-server-icon.rose { color:#ffd0ed; background:#69364f; }
+-.purrlix-server-icon img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; image-rendering:pixelated; }
+-.purrlix-server-icon img[hidden] { display:none; }
+-.purrlix-server-desc { display:flex; flex:1; min-width:0; flex-direction:column; gap:1px; }
+-.purrlix-server-desc strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+-.purrlix-server-desc code { font-size:10px; color:#e2d5f3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:text; }
+-.purrlix-server-status { display:flex; flex:none; flex-direction:column; gap:2px; text-align:right; color:#e0d4ec; font-size:11px; }
+-.purrlix-server-status strong { display:flex; justify-content:flex-end; align-items:center; gap:4px; }
+-.purrlix-server-status i { width:6px; height:6px; border-radius:50%; background:#a79ab5; }
+-.purrlix-server-status[data-live=true] strong { color:#a4f8bb; }
+-.purrlix-server-status[data-live=true] i { background:#75ea9a; }
+-.purrlix-server-status small { font-size:10px; font-variant-numeric:tabular-nums; }
+-.purrlix-server-note { display:flex; align-items:center; gap:5px; margin-top:8px; color:#dac9f2; font-size:10px; }
+-.purrlix-server-note svg { width:13px; height:13px; }
+-.purrlix-server-actions { display:flex; align-items:center; gap:4px; }
+-.purrlix-public-servers .btn.purrlix-server-add { padding-inline:8px; font-size:11px; }
+-.purrlix-server-icon.custom { color:#e7d9ff; background:#4f3877; }
+-.purrlix-server-remove { padding:4px; color:#dbc8ef; cursor:pointer; flex:none; }
+-.purrlix-server-remove:hover,.purrlix-server-remove:focus-visible { color:white; background:#665182; }
+-.purrlix-server-remove svg { width:12px; height:12px; display:block; }
+-.purrlix-server-dialog { position:fixed; inset:0; margin:auto; padding:20px; width:min(410px,calc(100vw - 32px)); max-height:calc(100vh - 32px); overflow:auto; color:#fff; background:#271c3c; border:2px solid #8a6db9; box-shadow:0 16px 44px #100921c0; }
+-.purrlix-server-dialog::backdrop { background:#100a20bf; }
+-.purrlix-server-dialog form { display:grid; gap:10px; }
+-.purrlix-server-dialog p { margin:0; font-size:13px; color:#dfd2f1; }
+-.purrlix-server-dialog label { display:grid; gap:5px; font-size:12px; font-weight:700; }
+-.purrlix-server-dialog input { width:100%; padding:7px 9px; color:white; background:#171021; border:1px solid #7b629f; font:inherit; }
+-.purrlix-server-dialog input:focus-visible { outline:2px solid #d3b9ff; outline-offset:1px; }
+-.purrlix-server-dialog footer { display:flex; gap:7px; justify-content:flex-end; }
+-.purrlix-server-dialog .purrlix-server-error { color:#ffafbe; }
++.purrlix-servers-page {
++  min-block-size: 100%;
++  color: #faf4ff;
++  background: radial-gradient(ellipse at 26% 0%, #33244e 0, transparent 65%), #181121;
++}
++.purrlix-public-servers {
++  position: relative;
++  inline-size: min(100%, 1040px);
++  padding: clamp(15px, 3vw, 34px);
++  margin-inline: auto;
++}
++.purrlix-servers-hero {
++  position: relative;
++  isolation: isolate;
++  min-block-size: 140px;
++  display: flex;
++  flex-wrap: wrap;
++  align-items: end;
++  justify-content: space-between;
++  gap: 15px;
++  padding: clamp(15px, 3vw, 27px);
++  overflow: hidden;
++  border: 1px solid #795aa5;
++  background: linear-gradient(115deg,#302142 18%,#4a3169 69%,#5a3880);
++  box-shadow: inset 0 1px #b48ed458, 0 5px 0 #100a1c;
++}
++.purrlix-servers-hero-copy { display: grid; gap: 5px; min-width: 0; }
++.purrlix-servers-hero-copy p {
++  color: #e3caff;
++  letter-spacing: .17em;
++  font-size: 10px;
++  font-weight: 850;
++  margin: 0;
++}
++.purrlix-servers-hero h1 { margin: 0; font-size: clamp(30px, 4vw, 47px); line-height: 1.03; color: #fdf6ff; }
++.purrlix-servers-hero-copy span { color: #f0ddff; font-size: 13px; }
++.purrlix-servers-hero-art { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
++.purrlix-servers-hero-art i {
++  position: absolute;
++  display: block;
++  inline-size: 124px;
++  block-size: 66px;
++  border: 1px solid #e4b0ff50;
++  background-color: #ab78ff35;
++  background-image: linear-gradient(90deg, #170a2860 1px, transparent 1px), linear-gradient(#170a2860 1px, transparent 1px);
++  background-size: 18px 18px;
++  box-shadow: 9px 9px #27163680, inset 0 0 0 4px #bf92ff30;
++  transform: rotate(23deg) skew(-16deg);
++}
++.purrlix-servers-hero-art i:nth-child(1) { right: 9%; top: -27px; }
++.purrlix-servers-hero-art i:nth-child(2) { right: 21%; top: 27px; opacity: .7; }
++.purrlix-servers-hero-art i:nth-child(3) { right: 2%; top: 58px; opacity: .55; }
++.purrlix-servers-controls {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  margin-top: 22px;
++}
++.purrlix-servers-controls nav, .purrlix-server-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
++.purrlix-server-search {
++  display: flex;
++  align-items: center;
++  gap: 7px;
++  min-inline-size: min(100%, 235px);
++  padding: 6px 9px;
++  border: 1px solid #625078;
++  background-color: #21172d;
++  color: #decbf4;
++}
++.purrlix-server-search input { inline-size: 100%; max-inline-size: 220px; outline: 0; border: 0; color: #fdf7ff; background: transparent; }
++.purrlix-server-search input::placeholder { color: #cfbddf; }
++.purrlix-server-search:focus-within { outline: 2px solid #d7baff; outline-offset: 1px; }
++.purrlix-server-search svg { flex: none; inline-size: 14px; block-size: 14px; }
++.purrlix-server-notice { min-block-size: 20px; margin: 9px 0; color: #ddd0ed; font-size: 12px; overflow-wrap: anywhere; }
++.purrlix-server-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
++  gap: 13px;
++  padding: 0;
++  margin: 0;
++  list-style: none;
++}
++.purrlix-server-card {
++  --server-high: #ad733e;
++  --server-low: #533644;
++  min-inline-size: 0;
++  border: 1px solid #6f5987;
++  background: #2a2037;
++  box-shadow: 0 4px 0 #120c1c;
++}
++.purrlix-server-card[data-tone=rose] { --server-high: #a44871; --server-low: #4e3158; }
++.purrlix-server-card[data-tone=custom] { --server-high: #5b589b; --server-low: #3e3158; }
++.purrlix-server-card-art {
++  position: relative;
++  display: flex;
++  align-items: end;
++  gap: 8px;
++  min-block-size: 86px;
++  padding: 12px;
++  background: repeating-linear-gradient(145deg, #19082225 0 12px, transparent 12px 24px),
++    linear-gradient(120deg, var(--server-high), var(--server-low));
++  border-bottom: 1px solid #c29edd40;
++}
++.purrlix-server-icon {
++  position: relative;
++  display: grid;
++  place-items: center;
++  width: 45px;
++  height: 45px;
++  flex: none;
++  overflow: hidden;
++  color: #fff4e9;
++  background: #272037;
++  border: 1px solid #e0bded86;
++  box-shadow: 3px 3px #1b11285e;
++  font-size: 23px;
++  line-height: 1;
++}
++.purrlix-server-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
++.purrlix-server-icon img[hidden] { display: none; }
++.purrlix-server-badge { color: #fff; font-size: 10px; font-weight: 800; background: #291d34; border: 1px solid #e1c4ea63; padding: 4px 7px; }
++.purrlix-server-favorite {
++  position: absolute;
++  inset: 9px 9px auto auto;
++  width: 35px;
++  height: 35px;
++  display: grid;
++  place-items: center;
++  color: #fff0f7;
++  background: #281d36;
++  border: 1px solid #d1aff0a0;
++  font-size: 23px;
++  line-height: 1;
++  cursor: pointer;
++}
++.purrlix-server-favorite[aria-pressed=true] { color: #ffde8f; border-color: #ffe2a3; }
++.purrlix-server-favorite:focus-visible { outline: 2px solid #fdf1ff; outline-offset: 2px; }
++.purrlix-server-card-content { display: grid; gap: 10px; padding: 12px; min-width: 0; }
++.purrlix-server-card-content h2 { margin: 0; font-size: 20px; line-height: 1.14; overflow-wrap: anywhere; }
++.purrlix-server-address { display: grid; gap: 3px; color: #dacee8; font-size: 10px; font-weight: 750; letter-spacing: .08em; }
++.purrlix-server-address code {
++  display: block;
++  padding: 6px 8px;
++  border: 1px solid #4b3c60;
++  background: #21182c;
++  font-size: 13px;
++  font-weight: 500;
++  letter-spacing: 0;
++  color: #fff4ff;
++  user-select: text;
++  overflow-wrap: anywhere;
++}
++.purrlix-server-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; color: #dcd1e9; font-size: 11px; }
++.purrlix-server-status span { display: flex; align-items: center; gap: 5px; font-weight: 800; }
++.purrlix-server-status i { width: 7px; height: 7px; border-radius: 50%; background: #b6a8be; }
++.purrlix-server-status[data-live=true] span { color: #a8f4c3; }
++.purrlix-server-status[data-live=true] i { background: #80eea7; }
++.purrlix-servers-empty { padding: 18px 14px; color: #decfeb; border: 1px dashed #7b658b; background: #251a32; }
++.purrlix-server-dialog { position: fixed; inset: 0; margin: auto; padding: 20px; width: min(410px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; color: #fff; background: #271c3c; border: 2px solid #8a6db9; box-shadow: 0 16px 44px #100921c0; }
++.purrlix-server-dialog::backdrop { background: #100a20bf; }
++.purrlix-server-dialog form { display: grid; gap: 10px; }
++.purrlix-server-dialog h2 { margin: 0; }
++.purrlix-server-dialog p { margin: 0; font-size: 13px; color: #dfd2f1; }
++.purrlix-server-dialog label { display: grid; gap: 5px; font-size: 12px; font-weight: 700; }
++.purrlix-server-dialog input { width: 100%; padding: 7px 9px; color: white; background: #171021; border: 1px solid #7b629f; font: inherit; }
++.purrlix-server-dialog input:focus-visible { outline: 2px solid #d3b9ff; outline-offset: 1px; }
++.purrlix-server-dialog footer { display: flex; gap: 7px; justify-content: flex-end; }
++.purrlix-server-dialog .purrlix-server-error { color: #ffafbe; }
+diff --git a/src/styles/pixel/purrlix-wardrobe.css b/src/styles/pixel/purrlix-wardrobe.css
+--- a/src/styles/pixel/purrlix-wardrobe.css
++++ b/src/styles/pixel/purrlix-wardrobe.css
+@@ -33,6 +33,10 @@
+ .pw-panel .ch-secs { flex-wrap: wrap; gap: 4px; }
+ .pw-panel .ch-slot { min-width: 49px; }
+ .pw-content { padding-top: 5px; min-height: 140px; }
++.pw-collection { display: grid; gap: 10px; }
++.pw-item-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; color: #dec7ef; font-size: 11px; font-weight: 700; }
++.pw-item-tags .pw-item-equipped { color: #a7efcf; }
++.pw-item .pw-game-note { margin-top: 5px; font-size: 12px; color: #cab4db; }
+ .pw-content .btn { white-space: normal; }
+ .pw-item { display: grid; grid-template-columns: 102px minmax(0, 1fr); align-items: center; gap: 15px; background: #291938; border: 1px solid #80579c70; border-radius: 12px; padding: 12px; }
+ .pw-item[data-equipped=true] { border-color: #d68df3; }
+diff --git a/index.html b/index.html
+--- a/index.html
++++ b/index.html
+@@ -29,7 +29,7 @@
+ </style>
+ </head>
+ <body>
+-<div id="boot"><img src="/millida-logo.svg" alt=""></div>
++<div id="boot"><img src="/purrlix-brand.png" alt=""></div>
+ <div id="root"></div>
+ <script type="module" src="/src/main.tsx"></script>
+ </body>
