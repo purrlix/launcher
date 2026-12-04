@@ -1,0 +1,1961 @@
+diff --git a/src/App.tsx b/src/App.tsx
+index 825c451..38d1068 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect } from 'react'
+ import { bisectTakesCrash } from './state/bisect'
+ import { SvgSprite } from './components/SvgSprite'
+ import { PurrlixHeaderAccount } from './components/PurrlixHeaderAccount'
+-import { usePurrlixServerPanel } from './state/purrlixServerPanel'
+ import { Titlebar } from './components/Titlebar'
+ import { HubTopTabs, Sidebar } from './components/Sidebar'
+ import { useLayout } from './state/layout'
+@@ -26,6 +25,8 @@ import {
+   Plus,
+   Rubies,
+   Servers,
++  PurrlixServers,
++  PurrlixHud,
+   Settings,
+   Skins,
+   preloadScreens,
+@@ -432,7 +433,6 @@ export function App() {
+   // screen on every toast, animation frame and install progress event.
+   const logged = useUi((s) => s.logged)
+   const screen = useUi((s) => s.screen)
+-  const serversOpen = usePurrlixServerPanel((s) => s.open)
+   const navPending = useUi((s) => s.navPending)
+   const setScreen = useUi((s) => s.setScreen)
+   const instanceMounted = useUi((s) => s.modals.bsModal.open || s.modals.bsModal.vis)
+@@ -1124,10 +1124,8 @@ export function App() {
+                 <button className={'btn sm ' + (screen === 'builds' ? 'primary' : 'secondary')} aria-current={screen === 'builds' ? 'page' : undefined} type="button" onClick={() => onNav('builds')}>My builds</button>
+                 <button className={'btn sm ' + (screen === 'mods' ? 'primary' : 'secondary')} aria-current={screen === 'mods' ? 'page' : undefined} type="button" onClick={() => onNav('mods')}>Mods</button>
+                 <button className="btn sm secondary" aria-current={screen === 'skins' ? 'page' : undefined} type="button" onClick={() => onNav('skins')}>Skins</button>
+-                <button className="btn sm secondary" type="button" aria-pressed={screen === 'play' && serversOpen} onClick={() => {
+-                  usePurrlixServerPanel.setState({ open: screen !== 'play' || !serversOpen })
+-                  if (screen !== 'play') onNav('play')
+-                }}>My Servers</button>
++                <button className={'btn sm ' + (screen === 'hud' ? 'primary' : 'secondary')} aria-current={screen === 'hud' ? 'page' : undefined} type="button" onClick={() => onNav('hud')}>HUD</button>
++                <button className={'btn sm ' + (screen === 'myservers' ? 'primary' : 'secondary')} aria-current={screen === 'myservers' ? 'page' : undefined} type="button" onClick={() => onNav('myservers')}>My Servers</button>
+                 <span style={{ flex: 1 }} />
+                 <PurrlixHeaderAccount openSettings={() => onNav('settings')} settingsOpen={screen === 'settings'} />
+               </header>
+@@ -1179,6 +1177,16 @@ export function App() {
+                   <Servers on />
+                 </Guard>
+               )}
++              {screen === 'myservers' && (
++                <Guard what="My Servers">
++                  <PurrlixServers />
++                </Guard>
++              )}
++              {screen === 'hud' && (
++                <Guard what="Purrlix HUD">
++                  <PurrlixHud />
++                </Guard>
++              )}
+               {screen === 'mods' && (
+                 <Guard what="Каталог">
+                   {CLOUD_SERVICES ? <Mods on /> : <PurrlixLibrary key="mods" startOnMods />}
+diff --git a/src/components/ModRow.tsx b/src/components/ModRow.tsx
+index 54fcda0..a29430e 100644
+--- a/src/components/ModRow.tsx
++++ b/src/components/ModRow.tsx
+@@ -17,6 +17,7 @@ import { installFromCatalog } from '../lib/catalogInstall'
+ import { runInstall, useInstalls } from '../state/installs'
+ import { trackTimed } from '../lib/telemetry'
+ import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { uiConfirm } from '../state/confirm'
+ import { showToast } from '../state/ui'
+ import { useMods } from '../state/mods'
+@@ -39,8 +40,7 @@ export function installReviewCandidate(slug: string, title: string, version: str
+     run: () => installPackCandidate(slug),
+     onError: (e) => showToast(String(e), 'error'),
+     onDone: (p) => {
+-      useProfiles.getState().setSelected(p.name)
+-      void useProfiles.getState().refresh()
++      selectInstalledBuildForPlay(p)
+       showToast(t('Версия на проверке установлена — запусти её, и мы запишем результат'), 'ok')
+     },
+   })
+@@ -168,8 +168,7 @@ export function useModAction(h: ModHit, game?: string | null, kind?: string) {
+             source: 'curseforge',
+           })
+           installed()
+-          useProfiles.getState().setSelected(p.name)
+-          void useProfiles.getState().refresh()
++          selectInstalledBuildForPlay(p)
+           showToast(t('Сборка «{name}» готова — жми «Играть»', { name: p.name }), 'ok', 'achievement')
+         },
+       })
+@@ -220,8 +219,7 @@ export function useModAction(h: ModHit, game?: string | null, kind?: string) {
+             source: 'modrinth',
+           })
+           installed()
+-          useProfiles.getState().setSelected(p.name)
+-          void useProfiles.getState().refresh()
++          selectInstalledBuildForPlay(p)
+           showToast(t('Сборка «{name}» готова к запуску', { name: p.name }), 'ok', 'achievement')
+         },
+       })
+@@ -261,8 +259,7 @@ export function useModAction(h: ModHit, game?: string | null, kind?: string) {
+           source: 'millida',
+         })
+         installed()
+-        useProfiles.getState().setSelected(p.name)
+-        void useProfiles.getState().refresh()
++        selectInstalledBuildForPlay(p)
+         showToast(t('Сборка «{name}» готова к запуску', { name: p.name }), 'ok', 'achievement')
+       },
+     })
+diff --git a/src/components/PackDrop.tsx b/src/components/PackDrop.tsx
+index f7849e2..744022d 100644
+--- a/src/components/PackDrop.tsx
++++ b/src/components/PackDrop.tsx
+@@ -3,7 +3,7 @@ import { Icon } from './Icon'
+ import { importDroppedPack } from '../ipc/commands'
+ import { listenPackDrag, listenPackDrop, type DroppedPack } from '../ipc/events'
+ import type { UnlistenFn } from '../ipc/tauri'
+-import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { showToast, useUi } from '../state/ui'
+ import { track } from '../lib/telemetry'
+ import type { ScreenId } from '../state/ui'
+@@ -47,8 +47,7 @@ export function PackDrop() {
+             mc: prof.version,
+             loader: prof.loader || (prof.fabric ? 'fabric' : 'vanilla'),
+           })
+-          useProfiles.getState().setSelected(prof.name)
+-          void useProfiles.getState().refresh()
++          selectInstalledBuildForPlay(prof)
+           showToast(t('Импортировано: {name}', { name: prof.name }))
+         } catch (err) {
+           trackImportFailure('drop', err, { name: pack.name })
+diff --git b/src/components/PurrlixPerformance.tsx b/src/components/PurrlixPerformance.tsx
+new file mode 100644
+index 0000000..c99f72a
+--- /dev/null
++++ b/src/components/PurrlixPerformance.tsx
+@@ -0,0 +1,117 @@
++import { useEffect, useRef, useState } from 'react'
++import { fpsBoostState, loadProfileSettings, runningGames, setFpsBoost, type FpsBoostState } from '../ipc/commands'
++import { hasTauri } from '../ipc/tauri'
++import { hardwareVideo } from '../lib/perfTier'
++import { PURRLIX_HUD_VERSION } from '../lib/setupPurrlixClient'
++import { uiConfirm } from '../state/confirm'
++import { useGame } from '../state/game'
++import { useLobby } from '../state/lobbyMode'
++import { useProfiles } from '../state/profiles'
++import { showToast, useUi } from '../state/ui'
++
++const CLIENT_NAME = /^Purrlix Client(?: \((?:[2-9]|[1-9][0-9]+)\))?$/
++type Boost = FpsBoostState & { profile: string }
++
++async function getSupportedBoost(name: string): Promise<Boost | null> {
++  const state = useProfiles.getState()
++  const profile = state.profiles.find((p) => p.name === name)
++  if (!profile || !CLIENT_NAME.test(name) || profile.loader !== 'fabric' ||
++      profile.version !== PURRLIX_HUD_VERSION || state.guarded.includes(name)) return null
++
++  const [boost, settings] = await Promise.all([fpsBoostState(name), loadProfileSettings(name)])
++  const pack = settings as (typeof settings & { cfModpackId?: number })
++  if (!boost || boost.applicable === false || !pack ||
++      pack.authorLocked || pack.catalogPackSlug || pack.modpackSlug || pack.cfModpackId ||
++      !!pack.embeddedJars?.length) return null
++  return { ...boost, profile: name }
++}
++
++/** An explicit change to the local client profile, never an automatic change to existing packs. */
++export function PurrlixPerformance() {
++  const selected = useProfiles((s) => s.selected)
++  const profiles = useProfiles((s) => s.profiles)
++  const guarded = useProfiles((s) => s.guarded)
++  const lobbyPick = useLobby((s) => s.picked)
++  const name = lobbyPick?.kind === 'build' && profiles.some((p) => p.name === lobbyPick.name) ? lobbyPick.name : selected
++  const gameRunning = useGame((s) => !!name && s.list.includes(name))
++  const launching = useUi((s) => s.prelaunch.open)
++  const [boost, setBoost] = useState<Boost | null>(null)
++  const [busy, setBusy] = useState(false)
++  const lock = useRef(false)
++  const desktop = hasTauri()
++
++  useEffect(() => {
++    let alive = true
++    setBoost(null)
++    if (desktop && name) {
++      void getSupportedBoost(name).then((st) => { if (alive) setBoost(st) }).catch(() => {})
++    }
++    return () => { alive = false }
++  }, [desktop, name, profiles, guarded])
++
++  const choice = boost?.profile === name ? boost : null
++
++  async function toggle() {
++    if (!choice || busy || lock.current || gameRunning || launching) return
++    lock.current = true
++    setBusy(true)
++    const target = choice.profile
++    try {
++      const enable = !choice.enabled
++      if (!await uiConfirm(
++        enable
++          ? `Enable FPS Boost in ${target}? This downloads compatible performance mods and applies lighter video and Java settings to this build only.`
++          : `Turn off FPS Boost in ${target}? Purrlix removes the mods managed by Boost and restores the video settings it saved.`,
++        { title: 'FPS Boost', confirmLabel: enable ? 'Enable Boost' : 'Disable Boost', cancelLabel: 'Cancel', danger: false },
++      )) return
++      // Revalidate after the confirmation and hardware probe, which can take time.
++      const video = enable ? await hardwareVideo() : undefined
++      const current = await getSupportedBoost(target)
++      if (!current || current.enabled !== choice.enabled) {
++        showToast('This build changed. Open HUD again to refresh FPS Boost.', 'error')
++        return
++      }
++      if (useUi.getState().prelaunch.open || (await runningGames()).includes(target)) {
++        showToast('Close Minecraft before changing FPS Boost.', 'error')
++        return
++      }
++      // Use the profile's current renderer preference. Never enable Vulkan implicitly.
++      const result = await setFpsBoost(target, enable, false, video)
++      setBoost({ ...result, profile: target })
++      showToast(enable ? 'FPS Boost is on for ' + target + '.' : 'FPS Boost is off for ' + target + '.', 'ok')
++    } catch {
++      showToast('Could not change FPS Boost. Close Minecraft and check your connection before retrying.', 'error')
++    } finally {
++      setBusy(false)
++      lock.current = false
++    }
++  }
++
++  return (
++    <section className="purrlix-hud-setup" aria-labelledby="purrlix-performance-title">
++      <h2 id="purrlix-performance-title">FPS Boost</h2>
++      <p>Optional: add compatible performance mods and lighter settings to your Purrlix Client build. Other modpacks stay unchanged.</p>
++      {choice && <div className="purrlix-hud-actions">
++        <button type="button" className={'btn md ' + (choice.enabled ? 'secondary' : 'primary')}
++          disabled={busy || gameRunning || launching} onClick={() => void toggle()}>
++          {busy ? 'Applying…' : choice.enabled ? 'Turn off FPS Boost' : 'Turn on FPS Boost'}
++        </button>
++      </div>}
++      <p role="status" style={{ marginBlockStart: 8 }}>
++        {!desktop ? 'Available in the Windows launcher.'
++          : !choice ? 'Select a local Purrlix Client Fabric 1.21.11 build to use FPS Boost.'
++          : gameRunning || launching ? 'Close Minecraft before changing FPS Boost.'
++          : choice.enabled ? `On for ${choice.profile}.${choice.skipped.length ? ` ${choice.skipped.length} incompatible or unavailable mods were skipped.` : ''}`
++          : `Off for ${choice.profile}.`}
++      </p>
++      <details style={{ marginBlockStart: 14 }}>
++        <summary>Compare FPS fairly</summary>
++        <ol>
++          <li>Use the same Minecraft version, mods, world, position, resolution, render distance and simulation distance in both launchers.</li>
++          <li>For the test only, turn VSync off and set Max Framerate to Unlimited in Video Settings. A 120 FPS cap cannot show 200 FPS.</li>
++          <li>Turn shaders off in both, wait 30 seconds for chunks to settle, then compare the HUD or F3 counter. Restore your usual cap afterward to keep the laptop cooler.</li>
++        </ol>
++      </details>
++    </section>
++  )
++}
+diff --git a/src/components/ScreenWave.tsx b/src/components/ScreenWave.tsx
+index 0fc03c1..8f402e5 100644
+--- a/src/components/ScreenWave.tsx
++++ b/src/components/ScreenWave.tsx
+@@ -26,6 +26,8 @@ const TONE: Record<ScreenId, [string, string]> = {
+   builds: ['#155f2a', '#3fbf5c'],
+   mods: ['#155f2a', '#3fbf5c'],
+   servers: ['#155f2a', '#3fbf5c'],
++  myservers: ['#442f70', '#b890ff'],
++  hud: ['#442f70', '#b890ff'],
+   premium: ['#7a4a06', '#f2b23a'],
+   plus: ['#7a4a06', '#f2b23a'],
+   rubies: ['#8a1030', '#ff4d6d'],
+diff --git b/src/components/character/PurrlixFlatCosmetics.tsx b/src/components/character/PurrlixFlatCosmetics.tsx
+new file mode 100644
+index 0000000..d84d823
+--- /dev/null
++++ b/src/components/character/PurrlixFlatCosmetics.tsx
+@@ -0,0 +1,10 @@
++import { LOCAL_WARDROBE, type LocalLook } from '../../lib/purrlixWardrobe'
++import { WardrobeArt } from './PurrlixWardrobeArt'
++
++export function PurrlixFlatCosmetics({ worn }: { worn: LocalLook }) {
++  return LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot] === item.id).map((item) =>
++    item.slot === 'cape'
++      ? <span className="pw-flat-cape" key={item.id} aria-hidden="true" />
++      : <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id} aria-hidden="true"><WardrobeArt slot={item.slot} color={item.tint} /></span>,
++  )
++}
+diff --git a/src/components/character/PurrlixWardrobe.tsx b/src/components/character/PurrlixWardrobe.tsx
+index 3b2c6d2..61fae7d 100644
+--- a/src/components/character/PurrlixWardrobe.tsx
++++ b/src/components/character/PurrlixWardrobe.tsx
+@@ -121,7 +121,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+         if (alive.current) setStatus('Skin uploaded to your Minecraft account. Purrlix accessories were not uploaded.')
+       } else if (account.kind === 'offline') {
+         await setLocalSkin(png, null, skin.slim)
+-        if (alive.current) setStatus('Skin saved for the launcher’s local skin support. Purrlix accessories are preview-only.')
++        if (alive.current) setStatus('Skin saved for the launcher’s local skin support. Purrlix wardrobe items are managed separately.')
+       }
+     } catch (e) { if (alive.current) setStatus(String(e)) }
+     finally { if (alive.current) setBusy(false) }
+@@ -157,7 +157,9 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+     const already = worn[item.slot] === item.id
+     setPreview(null)
+     setFace(!already && (item.slot === 'cape' || item.slot === 'back') ? 'back' : 'front')
+-    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + ' equipped in the launcher.')
++    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + (item.slot === 'cape'
++      ? ' equipped in the launcher and compatible Purrlix Fabric worlds.'
++      : item.slot === 'emote' ? ' equipped for the launcher lobby.' : ' equipped on your launcher character.'))
+     if (!already && item.slot === 'emote') setEmoteRun((n) => n + 1)
+   }
+ 
+@@ -207,7 +209,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+           <div className="pw-header">
+             <p className="pw-kicker">PURRLIX LOCKER</p>
+             <h2>Wardrobe</h2>
+-            <p>Try on and save accessories in this launcher. These items do not change your look in Minecraft.</p>
++            <p>Wear accessories on your launcher character. Purrlix Pink also works locally in compatible Purrlix Fabric 1.21.11 worlds. Other items stay in the launcher.</p>
+           </div>
+           <SectionBar sections={tabs} active={tab} onPick={chooseTab} />
+           <div role="tabpanel" aria-label={tabs.find((x) => x.key === tab)?.name} className="pw-content">
+diff --git a/src/components/character/PurrlixWardrobeStage.tsx b/src/components/character/PurrlixWardrobeStage.tsx
+index 2e92752..a613960 100644
+--- a/src/components/character/PurrlixWardrobeStage.tsx
++++ b/src/components/character/PurrlixWardrobeStage.tsx
+@@ -1,74 +1,21 @@
+ import { useEffect, useRef, useState } from 'react'
+ import type { PointerEvent } from 'react'
+-import type { Group } from 'three'
+ import { FlatFigure } from './FlatFigure'
+-import { WardrobeArt } from './PurrlixWardrobeArt'
+-import { LOCAL_WARDROBE, PURRLIX_CAPE_URL, type LocalLook } from '../../lib/purrlixWardrobe'
++import { PurrlixFlatCosmetics } from './PurrlixFlatCosmetics'
++import type { LocalLook } from '../../lib/purrlixWardrobe'
++import { loadPurrlixPinkCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
+ import { loadMine3d, type Mine3dModule } from '../../lib/mine3d'
+-import type { CosmeticAnchorName, SkinViewEngine } from '../../vendor/mine3d'
+-
+-type Three = typeof import('three')
+-
+-function pieces(t: Three, worn: LocalLook) {
+-  const items: Array<{ group: Group; anchor: CosmeticAnchorName }> = []
+-  const materials: Array<{ dispose(): void }> = []
+-  const group = (anchor: CosmeticAnchorName) => {
+-    const result = new t.Group()
+-    items.push({ group: result, anchor })
+-    return result
+-  }
+-  const cube = (g: Group, w: number, h: number, d: number, x: number, y: number, z: number, color: number) => {
+-    const material = new t.MeshLambertMaterial({ color })
+-    materials.push(material)
+-    const m = new t.Mesh(new t.BoxGeometry(w, h, d), material)
+-    m.position.set(x, y, z)
+-    g.add(m)
+-  }
+-  if (worn.head) {
+-    const g = group('head')
+-    cube(g, 9, 1.8, 9, 0, 8, 0, 0x583476)
+-    for (const x of [-3.1, 0, 3.1]) {
+-      cube(g, 1.7, x === 0 ? 3.5 : 2.6, 1.8, x, 9.3, 3.9, 0xb775fc)
+-      cube(g, 1.5, 2.4, 1.6, x, 9.2, -3.9, 0x9658de)
+-    }
+-    cube(g, 1.55, 1.55, .4, 0, 8.1, 4.7, 0xf7a9e8)
+-  }
+-  if (worn.body) {
+-    const g = group('body')
+-    cube(g, 2.6, 2.6, .5, 1.45, 2.5, 2.4, 0x3e2853)
+-    cube(g, .9, 3.3, .55, 1.45, 2.5, 2.78, 0xffbf5c)
+-    cube(g, 3.3, .9, .55, 1.45, 2.5, 2.78, 0xffcf7c)
+-  }
+-  if (worn.back) {
+-    const g = group('body')
+-    // Offset clears the vanilla cape layer when both previews are equipped.
+-    const z = worn.cape ? -5.1 : -4
+-    cube(g, 7, 9, 3.6, 0, 0, z, 0x2b899b)
+-    cube(g, 7.5, 2.3, 4, 0, 3.35, z, 0x5ad3d5)
+-    cube(g, 5.6, 3, 1.3, 0, -.9, z - 2.18, 0x374477)
+-    cube(g, 1.8, .7, .35, 0, -.9, z - 2.9, 0xffd882)
+-    for (const x of [-2.5, 2.5]) cube(g, .8, 8.5, .7, x, 0, 2.15, 0x55adb3)
+-  }
+-  if (worn.pet) {
+-    const g = group('root')
+-    g.position.set(9, 2, .6)
+-    cube(g, 4.5, 4.2, 3.6, 0, 0, 0, 0x58b9ce)
+-    cube(g, 3.4, 2.4, .3, 0, 0, 1.9, 0x34325f)
+-    for (const x of [-.9, .9]) cube(g, .5, .75, .25, x, .15, 2.12, 0xc1fcf3)
+-    cube(g, .5, 1.5, .5, 0, 2.55, 0, 0x9366c7)
+-    cube(g, 1.2, .9, .9, 0, 3.45, 0, 0xffd584)
+-  }
+-  return { items, materials }
+-}
++import type { SkinViewEngine } from '../../vendor/mine3d'
+ 
+ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+   skin: string; slim: boolean; worn: LocalLook; emoteRun: number; face: 'front' | 'back'
+ }) {
++  const stage = useRef<HTMLDivElement>(null)
+   const canvas = useRef<HTMLCanvasElement>(null)
+   const engine = useRef<SkinViewEngine | null>(null)
+   const drag = useRef<{ x: number; yaw: number } | null>(null)
+   const yaw = useRef(0)
+-  const [ready, setReady] = useState<{ module: Mine3dModule; three: Three } | null>(null)
++  const [ready, setReady] = useState<Mine3dModule | null>(null)
+   const [visible, setVisible] = useState(false)
+   const [lost, setLost] = useState(false)
+ 
+@@ -77,27 +24,31 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+     let instance: SkinViewEngine | null = null
+     let observer: ResizeObserver | undefined
+     const el = canvas.current
+-    if (!el) return
++    const frame = stage.current
++    if (!el || !frame) return
+     const lose = (e: Event) => { e.preventDefault(); instance?.stop(); setLost(true) }
+     el.addEventListener('webglcontextlost', lose)
+-    void Promise.all([loadMine3d(), import('three')]).then(([module, three]) => {
++    void loadMine3d().then((module) => {
+       if (!alive) return
+-      instance = new module.SkinViewEngine(el, { autoResize: false, autoDetectModel: false, transparent: true, enableControls: false })
++      instance = new module.SkinViewEngine(el, { autoResize: false, autoDetectModel: false, transparent: true, enableEffects: false, enableControls: false })
+       engine.current = instance
+       const fit = () => {
+         if (!instance) return
+-        instance.setSize(el.clientWidth || 360, el.clientHeight || 420)
++        // The canvas is hidden until the skin loads; size from the visible frame to avoid stretching the first render.
++        const width = frame.clientWidth, height = frame.clientHeight
++        if (width === 0 || height === 0) return
++        instance.setSize(width, height)
+         instance.fitPlayerToFrame({ fillY: .72 })
+       }
+       fit()
+       if (typeof ResizeObserver === 'function') {
+         observer = new ResizeObserver(fit)
+-        observer.observe(el)
++        observer.observe(frame)
+       }
+-      instance.setPlayerYaw(yaw.current)
++      instance.setStageYaw(yaw.current)
+       instance.setContactShadowVisible(true)
+       instance.start()
+-      setReady({ module, three })
++      setReady(module)
+     }).catch(() => { if (alive) setLost(true) })
+     return () => {
+       alive = false
+@@ -116,7 +67,7 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+     image.src = skin
+     void image.decode().then(async () => {
+       if (!alive) return
+-      view.setModelType(slim ? ready.module.SkinModelType.Slim : ready.module.SkinModelType.Classic)
++      view.setModelType(slim ? ready.SkinModelType.Slim : ready.SkinModelType.Classic)
+       await view.setSkin(image)
+       if (!alive) return
+       view.fitPlayerToFrame({ fillY: .72 })
+@@ -133,28 +84,21 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+       return
+     }
+     let alive = true
+-    const image = new Image()
+-    image.src = PURRLIX_CAPE_URL
+-    void image.decode().then(() => {
++    void loadPurrlixPinkCape().then((image) => {
+       if (alive) return view.setCape(image)
+-    }).catch(() => undefined)
++    }).catch(() => { if (alive) view.clearCape() })
+     return () => { alive = false }
+   }, [lost, ready, worn.cape])
+ 
+   useEffect(() => {
+     const view = engine.current
+     if (!ready || lost || !view) return
+-    const { items, materials } = pieces(ready.three, worn)
+-    for (const { group, anchor } of items) view.attachCosmetic(anchor, group)
+-    return () => {
+-      view.clearCosmetics()
+-      for (const material of materials) material.dispose()
+-    }
++    return mountLocalCosmetics(view, worn)
+   }, [lost, ready, worn.head, worn.body, worn.back, worn.pet, worn.cape])
+ 
+   useEffect(() => {
+     yaw.current = face === 'back' ? Math.PI + .2 : .2
+-    engine.current?.setPlayerYaw(yaw.current)
++    engine.current?.setStageYaw(yaw.current)
+   }, [face])
+ 
+   const [playing, setPlaying] = useState(false)
+@@ -163,9 +107,9 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+     const view = engine.current
+     setPlaying(true)
+-    view?.setAnimation(ready?.module.createSkinAnimation('wave') ?? null)
++    view?.setAnimation(ready?.createSkinAnimation('wave') ?? null)
+     const done = setTimeout(() => {
+-      view?.setAnimation(ready?.module.createSkinAnimation('idle') ?? null)
++      view?.setAnimation(ready?.createSkinAnimation('idle') ?? null)
+       setPlaying(false)
+     }, 2300)
+     return () => clearTimeout(done)
+@@ -179,11 +123,11 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+   function turn(event: PointerEvent<HTMLCanvasElement>) {
+     if (!drag.current) return
+     yaw.current = drag.current.yaw + (event.clientX - drag.current.x) * .012
+-    engine.current?.setPlayerYaw(yaw.current)
++    engine.current?.setStageYaw(yaw.current)
+   }
+ 
+   return (
+-    <div className="pw-stage-image" data-view={visible && !lost ? '3d' : '2d'} data-facing={face} data-emote-playing={playing}>
++    <div ref={stage} className="pw-stage-image" data-view={visible && !lost ? '3d' : '2d'} data-facing={face} data-emote-playing={playing}>
+       <canvas className="pw-canvas" ref={canvas} aria-label="Rotate character preview by dragging"
+         hidden={!visible || lost}
+         onPointerDown={begin} onPointerMove={turn}
+@@ -191,9 +135,7 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+         onLostPointerCapture={() => { drag.current = null }} />
+       {(!visible || lost) && <div className={'pw-flat' + (playing ? ' pw-flat-emote' : '')}>
+         <FlatFigure url={skin} slim={slim} />
+-        {LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot]).map((item) =>
+-          item.slot === 'cape' ? <span className="pw-flat-cape" key={item.id} /> :
+-            <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id}><WardrobeArt slot={item.slot} color={item.tint}/></span>)}
++        <PurrlixFlatCosmetics worn={worn} />
+       </div>}
+     </div>
+   )
+diff --git a/src/components/lobby/FlatStand.tsx b/src/components/lobby/FlatStand.tsx
+index 9f583ac..7615226 100644
+--- a/src/components/lobby/FlatStand.tsx
++++ b/src/components/lobby/FlatStand.tsx
+@@ -1,4 +1,4 @@
+-import { useLayoutEffect, useRef, useState } from 'react'
++import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+ import { lobbyFigureBox } from '../../lib/lobbyFrame'
+ import { stageGeom } from '../../lib/lobbyStill'
+ import { FlatFigure } from '../character/FlatFigure'
+@@ -8,7 +8,7 @@ import { FlatFigure } from '../character/FlatFigure'
+  * (lib/lobbyFrame). Иначе смена заглушки на 3D (LobbyFigure) или 3D на лёгкую графику
+  * (LobbyCharacter) выглядела прыжком фигуры. Кладётся в .lobby-char — по нему и меряется.
+  */
+-export function FlatStand({ url, slim, onReady }: { url: string; slim?: boolean; onReady?: () => void }) {
++export function FlatStand({ url, slim, onReady, accessories }: { url: string; slim?: boolean; onReady?: () => void; accessories?: ReactNode }) {
+   const ref = useRef<HTMLDivElement>(null)
+   const [box, setBox] = useState<{ top: number; height: number } | null>(null)
+   useLayoutEffect(() => {
+@@ -16,6 +16,7 @@ export function FlatStand({ url, slim, onReady }: { url: string; slim?: boolean;
+     if (!stage) return
+     const place = () => {
+       const g = stageGeom(stage)
++      if (g.w <= 0 || g.h <= 0) return
+       const { feet, tall } = lobbyFigureBox(g.h, g.top, g.scene)
+       setBox({ top: feet - tall, height: tall })
+     }
+@@ -27,7 +28,9 @@ export function FlatStand({ url, slim, onReady }: { url: string; slim?: boolean;
+   }, [])
+   return (
+     <div ref={ref} className="lobby-flat-stand" style={box ? { top: box.top, height: box.height } : { visibility: 'hidden' }}>
+-      <FlatFigure url={url} slim={slim} onReady={onReady} />
++      {accessories
++        ? <div className="purrlix-lobby-flat-model"><FlatFigure url={url} slim={slim} onReady={onReady} />{accessories}</div>
++        : <FlatFigure url={url} slim={slim} onReady={onReady} />}
+     </div>
+   )
+ }
+diff --git a/src/components/lobby/LobbyCharacter.tsx b/src/components/lobby/LobbyCharacter.tsx
+index 31cd902..c7ddab9 100644
+--- a/src/components/lobby/LobbyCharacter.tsx
++++ b/src/components/lobby/LobbyCharacter.tsx
+@@ -37,6 +37,9 @@ import { Nametag, nametagSpot } from '../character/Nametag'
+ import { noteContextCreated, noteContextLost } from '../../lib/gpuLite'
+ import { webviewFailure } from '../../lib/webviewHealth'
+ import { Vector3 } from 'three'
++import { loadPurrlixPinkCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
++import { PURRLIX_CAPE_URL, type LocalLook } from '../../lib/purrlixWardrobe'
++import { usePurrlixLocalLook } from '../../lib/usePurrlixLocalLook'
+ import { setScreen } from '../../state/ui'
+ import { onRenderGate, renderLive } from '../../lib/renderGate'
+ import {
+@@ -73,6 +76,7 @@ interface Look {
+   show: CosmeticItem[]
+   /** Витрина: для какого состава вещей собран образ. */
+   dressKey?: string
++  localOutfit?: LocalLook
+   /** Образ с прошлого раза, пока не ответила сеть: показываем, но в снимок следующему запуску не берём. */
+   provisional?: boolean
+   /** Каталог или надетые вещи не ответили: пустой список тут значит «не знаем», а не «ничего не надето». */
+@@ -138,10 +142,10 @@ const dressed = new WeakSet<object>()
+ /** Тот же ли образ: иначе повторное надевание дёргает кадр на ровном месте. */
+ /** Состав вещей: по нему вещи надеваются заново. Другой адрес той же картинки скина их не снимает. */
+ const outfitKey = (l: Look | null) =>
+-  l ? [l.slim, l.dressKey ?? '', l.items.map((x) => x.item.id + ':' + (x.texture || '')).join(',')].join('|') : ''
++  l ? [l.slim, l.dressKey ?? '', JSON.stringify(l.localOutfit ?? {}), l.items.map((x) => x.item.id + ':' + (x.texture || '')).join(',')].join('|') : ''
+ 
+ const lookKey = (l: Look | null) =>
+-  l ? [l.skin, l.slim, l.cape, l.items.map((x) => x.item.id + ':' + (x.texture || '')).join(',')].join('|') : ''
++  l ? [l.skin, l.slim, l.cape, JSON.stringify(l.localOutfit ?? {}), l.items.map((x) => x.item.id + ':' + (x.texture || '')).join(',')].join('|') : ''
+ 
+ /** Сколько раз пробуем снять заглушку лобби за показ (эмоции, пустой кадр). */
+ const STILL_TRIES = 5
+@@ -382,10 +386,25 @@ export function LobbyCharacter({
+   onDressedRef.current = onDressed
+   const dressKeyRef = useRef(dressKey)
+   dressKeyRef.current = dressKey
+-  const look = useMemo<Look | null>(
+-    () => (baseLook && shop ? { ...baseLook, items: dressItems.items, show: [], dressKey: dressItems.key } : baseLook),
+-    [baseLook, dressItems, shop],
+-  )
++  const localOutfit = usePurrlixLocalLook(getAccount()?.id ?? '', purrlixLobby && !shop)
++  const [showBack, setShowBack] = useState(false)
++  const localYaw = useRef(0)
++  const playSalute = useRef<(() => void) | null>(null)
++  const look = useMemo<Look | null>(() => {
++    if (!baseLook) return null
++    if (shop) return { ...baseLook, items: dressItems.items, show: [], dressKey: dressItems.key }
++    if (!purrlixLobby) return baseLook
++    return { ...baseLook, items: [], show: [], localOutfit, cape: localOutfit.cape ? PURRLIX_CAPE_URL : null }
++  }, [baseLook, dressItems, shop, purrlixLobby, localOutfit])
++  const hasBackItem = purrlixLobby && Boolean(localOutfit.cape || localOutfit.back)
++  useEffect(() => {
++    if (hasBackItem) return
++    setShowBack(false)
++    if (purrlixLobby) {
++      localYaw.current = 0
++      viewerRef.current?.setStageYaw(0)
++    }
++  }, [hasBackItem, purrlixLobby])
+   const showsEffect = !!shop && !!look && look.items.length === 1 && look.items.some((x) => hasParticles(x.item.slot))
+   // Показываем только одетого персонажа с окончательным кадром: иначе он
+   // появлялся голым, а потом кадр перескакивал под плащ и вещи.
+@@ -495,7 +514,7 @@ export function LobbyCharacter({
+   const shownKey = shown ? lookKey(look) : ''
+   // Образ с прошлого раза, пока сеть не ответила, снимком не становится: иначе следующий запуск
+   // начинался бы с него, даже если вещи с тех пор сменились.
+-  const stillKey = shown && !look?.provisional ? shownKey : ''
++  const stillKey = shown && !look?.provisional && !purrlixLobby ? shownKey : ''
+   const shownKeyRef = useRef(stillKey)
+   shownKeyRef.current = stillKey
+   // Место сцены при последней подгонке кадра: отложенную сцену (LobbyKeeper, вне страницы) снимаем по нему.
+@@ -688,6 +707,7 @@ export function LobbyCharacter({
+         autoResize: false,
+         autoDetectModel: false,
+         transparent: true,
++        enableEffects: !purrlixLobby,
+         enableControls: false,
+         premultipliedAlpha: true,
+       })
+@@ -714,6 +734,7 @@ export function LobbyCharacter({
+     engine.setSoloFrame(true)
+     // Витрина: три четверти, как на снимках карточек (lib/outfitSnapshot).
+     if (shop) engine.setPlayerYaw(SHOP_YAW)
++    else if (purrlixLobby) engine.setStageYaw(localYaw.current)
+     viewerRef.current = engine
+     // Только в разработке: замер «персонаж не сдвигается» (scripts/лобби) читает
+     // движок отсюда. В сборку не попадает.
+@@ -806,7 +827,9 @@ export function LobbyCharacter({
+               }),
+           )
+       })
+-    if (look.cape && !hidesRegularCape(outfit)) {
++    if (look.localOutfit) {
++      // The local dressing effect owns the cape so a still cannot be taken before it arrives.
++    } else if (look.cape && !hidesRegularCape(outfit)) {
+       void textureSource(look.cape).then((src) => {
+         if (alive)
+           engine
+@@ -829,6 +852,24 @@ export function LobbyCharacter({
+     let emoteDone: ReturnType<typeof setTimeout> | undefined
+     engine.clearCosmetics()
+     setEmoting(false)
++    if (look.localOutfit) {
++      const unmount = mountLocalCosmetics(engine, look.localOutfit)
++      const ready = () => {
++        if (!alive) return
++        fit()
++        setDressedFor(outfitKey(look))
++      }
++      if (look.cape) void loadPurrlixPinkCape().then((image) => alive ? engine.setCape(image) : undefined).then(ready).catch(() => {
++        if (!alive) return
++        engine.clearCape()
++        ready()
++      })
++      else {
++        engine.clearCape()
++        ready()
++      }
++      return () => { alive = false; unmount() }
++    }
+     const outfit = look.items.map((x) => x.item)
+     const worn = look.items.filter((x) => x.texture || x.item.slot === 'EMOTE')
+     // Вещи надеваются по мере загрузки моделей, а не пачкой: персонаж появляется
+@@ -969,8 +1010,8 @@ export function LobbyCharacter({
+     rest()
+     if (!awake) return
+     // «Настройки → Вид»: без периодических движений — только спокойная стойка.
+-    if (!charAnim) return
+-    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return
++    if (!purrlixLobby && !charAnim) return
++    if (!purrlixLobby && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return
+     // Витрина: стоит и дышит, изредка оглядывается или машет — без эмоций
+     // из каталога и облачков (владелец 06.10.2026: «персонажи должны двигаться сами»).
+     if (shop) {
+@@ -997,10 +1038,12 @@ export function LobbyCharacter({
+     // Purrlix Home keeps a calm idle pose and occasionally plays a short
+     // built-in wave. Catalog emotes remain available in the wardrobe preview.
+     if (purrlixLobby) {
+-      let timer: ReturnType<typeof setTimeout>
++      const auto = charAnim && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
++      let timer: ReturnType<typeof setTimeout> | undefined
+       const wave = () => {
+         const e = viewerRef.current
+         if (!e) return
++        clearTimeout(timer)
+         busyRef.current = true
+         e.setAnimation(m3d.createSkinAnimation('wave'))
+         if (stageRef.current) stageRef.current.dataset.lobbyEmote = 'wave'
+@@ -1008,12 +1051,14 @@ export function LobbyCharacter({
+           busyRef.current = false
+           if (stageRef.current) delete stageRef.current.dataset.lobbyEmote
+           rest()
+-          timer = setTimeout(wave, 24_000)
++          if (auto) timer = setTimeout(wave, 24_000)
+         }, 3770)
+       }
+-      timer = setTimeout(wave, 9500)
++      playSalute.current = wave
++      if (auto) timer = setTimeout(wave, 9500)
+       return () => {
+         clearTimeout(timer)
++        playSalute.current = null
+         busyRef.current = false
+         if (stageRef.current) delete stageRef.current.dataset.lobbyEmote
+       }
+@@ -1193,7 +1238,7 @@ export function LobbyCharacter({
+       onPointerDown={(e) => {
+         const engine = viewerRef.current
+         if (!engine || e.button !== 0) return
+-        drag.current = { x: e.clientX, yaw: engine.playerYaw }
++        drag.current = { x: e.clientX, yaw: purrlixLobby ? localYaw.current : engine.playerYaw }
+         pressAt.current = { x: e.clientX, y: e.clientY }
+         e.currentTarget.style.cursor = 'grabbing'
+         try {
+@@ -1204,7 +1249,11 @@ export function LobbyCharacter({
+         const engine = viewerRef.current
+         const held = drag.current
+         if (engine && held) {
+-          engine.setPlayerYaw(held.yaw + (e.clientX - held.x) * TURN_PER_PIXEL)
++          const yaw = held.yaw + (e.clientX - held.x) * TURN_PER_PIXEL
++          if (purrlixLobby) {
++            localYaw.current = yaw
++            engine.setStageYaw(yaw)
++          } else engine.setPlayerYaw(yaw)
+           if (pausedRef.current) paintStill(engine)
+           return
+         }
+@@ -1244,6 +1293,20 @@ export function LobbyCharacter({
+       }}
+     >
+       <canvas key={glEpoch} ref={canvasRef} aria-label={t('Персонаж {nick}', { nick })} />
++      {visible && purrlixLobby && (hasBackItem || localOutfit.emote) && (
++        <div className="purrlix-lobby-look-controls" role="group" aria-label="Character controls"
++          onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()}>
++          {hasBackItem && <button type="button" className="btn sm secondary" onClick={() => {
++            const engine = viewerRef.current
++            if (!engine) return
++            localYaw.current = showBack ? .2 : Math.PI + .2
++            engine.setStageYaw(localYaw.current)
++            if (pausedRef.current) paintStill(engine)
++            setShowBack(!showBack)
++          }}>{showBack ? 'Show front' : 'Show cape & back'}</button>}
++          {localOutfit.emote && <button type="button" className="btn sm secondary" disabled={!awake} onClick={() => playSalute.current?.()}>Star Salute</button>}
++        </div>
++      )}
+       <span ref={tagWrap} className="lobby-tag-follow">
+         {shop ? null : <Nametag nick={nick} at={visible ? tag : null} />}
+       </span>
+diff --git a/src/components/lobby/LobbyFigure.tsx b/src/components/lobby/LobbyFigure.tsx
+index 8f54624..57d1555 100644
+--- a/src/components/lobby/LobbyFigure.tsx
++++ b/src/components/lobby/LobbyFigure.tsx
+@@ -8,6 +8,12 @@ import { STILL_LOOK_EVENT, readLobbyStill, stageGeom, stillPlacement, type Lobby
+ import { hostEl, keep, notify, subscribe } from './lobbyKeep'
+ import { noted } from '../../lib/noted'
+ import { loadMine3d } from '../../lib/mine3d'
++import { FlatStand } from './FlatStand'
++import { PurrlixFlatCosmetics } from '../character/PurrlixFlatCosmetics'
++import { LOCAL_WARDROBE_CHANGED } from '../../lib/purrlixWardrobe'
++import { usePurrlixLocalLook } from '../../lib/usePurrlixLocalLook'
++import { selectedLocalLobbyLook } from '../../lib/lobbySkin'
++import '../../styles/pixel/purrlix-wardrobe.css'
+ 
+ /*
+  * Персонаж лобби без заморозки на входе (26.10.2026). 3D-сцена тянет three.js и mine3d
+@@ -29,11 +35,14 @@ import { loadMine3d } from '../../lib/mine3d'
+ /** 3D выходит из прозрачности за 240 мс (.lobby-char): заглушку убираем после этого. */
+ const HANDOFF_MS = 320
+ 
+-export function LobbyFigure() {
++export function LobbyFigure({ purrlix = false }: { purrlix?: boolean }) {
+   const signedIn = useHasMillida()
+   // Сессия поднимается после первого кадра: без подписки снимок искался бы у гостя.
+   const activeId = useAccounts((s) => s.active)
+-  const nick = (getAccount() || { nick: '' }).nick || 'MHF_Steve'
++  const account = getAccount()
++  const nick = account?.nick || 'MHF_Steve'
++  const local = usePurrlixLocalLook(account?.id ?? '', purrlix)
++  const localSkin = purrlix ? selectedLocalLobbyLook(account?.id ?? '') : null
+   const allowed = lobby3dAllowed()
+   // Сцена уже показана в прошлый заход и ждала на паузе — заглушка не нужна.
+   const [live, setLive] = useState(() => keep.shown)
+@@ -93,7 +102,7 @@ export function LobbyFigure() {
+ 
+   // Снимок прошлой сцены (на слабом ПК его не бывает — сцены нет).
+   useEffect(() => {
+-    if (!allowed || keep.shown) return
++    if (!allowed || keep.shown || purrlix) return
+     let alive = true
+     let url = ''
+     void readLobbyStill().then((s) => {
+@@ -106,7 +115,7 @@ export function LobbyFigure() {
+       alive = false
+       if (url) URL.revokeObjectURL(url)
+     }
+-  }, [nick, activeId, allowed, round])
++  }, [nick, activeId, allowed, round, purrlix])
+ 
+   // Образ сменился, пока на месте фигуры снимок: на снимке старый скин. Без WebGL его не сменило бы
+   // ничто, и игрок видел только что заменённый скин на фигуре (11.11.2026). Хранимый снимок
+@@ -114,9 +123,14 @@ export function LobbyFigure() {
+   useEffect(() => {
+     const drop = () => {
+       if (!liveRef.current) setStill(null)
++      if (purrlix) setRound((n) => n + 1)
+     }
+     window.addEventListener(STILL_LOOK_EVENT, drop)
+-    return () => window.removeEventListener(STILL_LOOK_EVENT, drop)
++    if (purrlix) window.addEventListener(LOCAL_WARDROBE_CHANGED, drop)
++    return () => {
++      window.removeEventListener(STILL_LOOK_EVENT, drop)
++      window.removeEventListener(LOCAL_WARDROBE_CHANGED, drop)
++    }
+   }, [])
+ 
+   // Снимок подгоняется под нынешнюю сцену и следует за размером окна: ноги и рост фигуры те же,
+@@ -153,7 +167,11 @@ export function LobbyFigure() {
+   return (
+     <>
+       {/* Заглушка — снимок сцены. Уходит под проявившимся 3D: картинка та же, просвета нет. */}
+-      {!live && still ? (
++      {!live && purrlix && localSkin ? (
++        <div key={round} className={'lobby-char lobby-char-still standin-flat shown' + (leaving ? ' leaving' : '')} onClick={goSkins}>
++          <FlatStand url={localSkin.skin} slim={localSkin.slim} accessories={<PurrlixFlatCosmetics worn={local} />} />
++        </div>
++      ) : !live && still ? (
+         <div ref={box} className={'lobby-char lobby-char-still shown' + (leaving ? ' leaving' : '')} onClick={goSkins}>
+           {stillOn ? (
+             <img src={still!.url} alt="" draggable={false} style={{ left: place!.left, top: place!.top, width: place!.width, height: place!.height }} />
+diff --git a/src/ipc/commands.ts b/src/ipc/commands.ts
+index 8df4006..c407a18 100644
+--- a/src/ipc/commands.ts
++++ b/src/ipc/commands.ts
+@@ -741,6 +741,7 @@ export const installVersion = (
+ // Names the account to play as; the core resolves the credentials itself.
+ export interface LaunchAuth {
+   kind: 'offline' | 'microsoft' | 'millida'
++  purrlixCape?: import('../lib/purrlixWardrobe').LaunchCape
+   accountId?: string
+   uuid?: string
+   xuid?: string
+diff --git a/src/lib/catalogInstall.ts b/src/lib/catalogInstall.ts
+index 1e9d2f5..a0d8891 100644
+--- a/src/lib/catalogInstall.ts
++++ b/src/lib/catalogInstall.ts
+@@ -41,6 +41,7 @@ import { trackTimed } from './telemetry'
+ import { addToWardrobe, applyCatalogCape, applyWardrobeItem } from './gameProfile'
+ import { runInstall } from '../state/installs'
+ import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { useMods } from '../state/mods'
+ import { pickBuild } from '../state/buildPicker'
+ import { askDepPlan } from '../state/depPlan'
+@@ -334,8 +335,7 @@ function packDone(p: Profile | null, title: string, startedAt: number, source: s
+     return
+   }
+   trackTimed('modpack_install', startedAt, { name: title, kind: 'modpack', mc: p.version, loader: loaderId(p), source })
+-  useProfiles.getState().setSelected(p.name)
+-  void useProfiles.getState().refresh()
++  selectInstalledBuildForPlay(p)
+   showToast(t('Сборка «{name}» готова — жми «Играть»', { name: p.name }), 'ok', 'achievement')
+ }
+ 
+diff --git a/src/lib/launch.ts b/src/lib/launch.ts
+index 3be001c..c0f18cb 100644
+--- a/src/lib/launch.ts
++++ b/src/lib/launch.ts
+@@ -1,6 +1,7 @@
+ // The "Play" button: checks before launch, the core call, and what happens around the game. While the game runs, a presence pulse
+ // (/friends/presence/heartbeat) is sent for friends, and the status goes to Discord. Launch statistics: telemetry.ts.
+ import { hasTauri } from '../ipc/tauri'
++import { launchCapePreference } from './purrlixWardrobe'
+ import { PACK_ACCESS_PREFIX, cancelLaunch, launchGame, launchProfile, loadProfileSettings, quickPlay, pinServerDat, raiseRunning, runningGames, rememberBeat, setTrayLastBuild, discordPresence as ipcDiscordPresence, openAntivirusSettings, openGameFolder } from '../ipc/commands'
+ import { usePackKey } from '../state/packKey'
+ import { listenLaunchProgress } from '../ipc/events'
+@@ -250,7 +251,8 @@ export function ramMbFor(profile: string): number {
+ /// Only the account is named here — the core turns it into credentials.
+ async function resolveAuth(profile: string | null, server?: string | null): Promise<{ nick: string; auth: LaunchAuth }> {
+   const acc = getAccount()
+-  const offline: { nick: string; auth: LaunchAuth } = { nick: effectiveNick(), auth: { kind: 'offline' } }
++  const purrlixCape = launchCapePreference(acc?.id ?? '')
++  const offline: { nick: string; auth: LaunchAuth } = { nick: effectiveNick(), auth: { kind: 'offline', purrlixCape } }
+   const native = isNativeGame(useProfiles.getState().profiles.find((p) => p.name === profile))
+   const smp = serverNeedsMillidaAuth(server)
+   const millidaOnly = native || smp || (await profileNeedsMillidaAuth(profile))
+@@ -265,7 +267,7 @@ async function resolveAuth(profile: string | null, server?: string | null): Prom
+   // A live token is required, not just a stored one: Minecraft session tokens expire after a day.
+   if (acc && kind === 'microsoft') {
+     const ms = await ensureMsAuth(acc)
+-    if (ms) return { nick: acc.nick, auth: { kind: 'microsoft', accountId: ms.id, uuid: ms.uuid, xuid: ms.xuid } }
++    if (ms) return { nick: acc.nick, auth: { kind: 'microsoft', accountId: ms.id, uuid: ms.uuid, xuid: ms.xuid, purrlixCape } }
+     const relogin = await uiChoice(
+       t('Вход по лицензии Microsoft истёк — сессия Minecraft больше не действует. Онлайн-серверы такой запуск не примут: игра скажет «Вы не вошли в свой аккаунт Minecraft». Войти заново?'),
+       {
+diff --git b/src/lib/purrlixCosmeticModel.ts b/src/lib/purrlixCosmeticModel.ts
+new file mode 100644
+index 0000000..62e3ae2
+--- /dev/null
++++ b/src/lib/purrlixCosmeticModel.ts
+@@ -0,0 +1,80 @@
++import { BoxGeometry, Group, Mesh, MeshLambertMaterial } from 'three'
++import type { CosmeticAnchorName, SkinViewEngine } from '../vendor/mine3d'
++import { PURRLIX_CAPE_URL, type LocalLook, type WardrobeSlot } from './purrlixWardrobe'
++
++export function localCosmeticPieces(worn: LocalLook) {
++  const items: Array<{ group: Group; anchor: CosmeticAnchorName }> = []
++  const materials: Array<{ dispose(): void }> = []
++  const group = (slot: Exclude<WardrobeSlot, 'cape' | 'emote'>, anchor: CosmeticAnchorName) => {
++    const result = new Group()
++    result.name = 'purrlix-local-' + slot
++    items.push({ group: result, anchor })
++    return result
++  }
++  const cube = (g: Group, w: number, h: number, d: number, x: number, y: number, z: number, color: number) => {
++    const material = new MeshLambertMaterial({ color })
++    materials.push(material)
++    const m = new Mesh(new BoxGeometry(w, h, d), material)
++    m.position.set(x, y, z)
++    g.add(m)
++  }
++  if (worn.head) {
++    const g = group('head', 'head')
++    cube(g, 9, 1.8, 9, 0, 8, 0, 0x583476)
++    for (const x of [-3.1, 0, 3.1]) {
++      cube(g, 1.7, x === 0 ? 3.5 : 2.6, 1.8, x, 9.3, 3.9, 0xb775fc)
++      cube(g, 1.5, 2.4, 1.6, x, 9.2, -3.9, 0x9658de)
++    }
++    cube(g, 1.55, 1.55, .4, 0, 8.1, 4.7, 0xf7a9e8)
++  }
++  if (worn.body) {
++    const g = group('body', 'body')
++    cube(g, 2.6, 2.6, .5, 1.45, 2.5, 2.4, 0x3e2853)
++    cube(g, .9, 3.3, .55, 1.45, 2.5, 2.78, 0xffbf5c)
++    cube(g, 3.3, .9, .55, 1.45, 2.5, 2.78, 0xffcf7c)
++  }
++  if (worn.back) {
++    const g = group('back', 'body')
++    // Offset clears the vanilla cape layer when both previews are equipped.
++    const z = worn.cape ? -5.1 : -4
++    cube(g, 7, 9, 3.6, 0, 0, z, 0x2b899b)
++    cube(g, 7.5, 2.3, 4, 0, 3.35, z, 0x5ad3d5)
++    cube(g, 5.6, 3, 1.3, 0, -.9, z - 2.18, 0x374477)
++    cube(g, 1.8, .7, .35, 0, -.9, z - 2.9, 0xffd882)
++    for (const x of [-2.5, 2.5]) cube(g, .8, 8.5, .7, x, 0, 2.15, 0x55adb3)
++  }
++  if (worn.pet) {
++    const g = group('pet', 'root')
++    g.position.set(12, 2, 1.6)
++    cube(g, 4.5, 4.2, 3.6, 0, 0, 0, 0x58b9ce)
++    cube(g, 3.4, 2.4, .3, 0, 0, 1.9, 0x34325f)
++    for (const x of [-.9, .9]) cube(g, .5, .75, .25, x, .15, 2.12, 0xc1fcf3)
++    cube(g, .5, 1.5, .5, 0, 2.55, 0, 0x9366c7)
++    cube(g, 1.2, .9, .9, 0, 3.45, 0, 0xffd584)
++  }
++  return { items, materials }
++}
++
++// clearCosmetics owns mounted geometries; materials belong to this local outfit.
++export function mountLocalCosmetics(view: SkinViewEngine, worn: LocalLook): () => void {
++  const { items, materials } = localCosmeticPieces(worn)
++  for (const { group, anchor } of items) view.attachCosmetic(anchor, group)
++  return () => {
++    view.clearCosmetics()
++    for (const material of materials) material.dispose()
++  }
++}
++
++let pinkCape: Promise<HTMLImageElement> | undefined
++
++/** Decode before attaching so a removed cape cannot reappear after a late image load. */
++export function loadPurrlixPinkCape(): Promise<HTMLImageElement> {
++  if (pinkCape) return pinkCape
++  const image = new Image()
++  image.src = PURRLIX_CAPE_URL
++  pinkCape = image.decode().then(() => image).catch((error) => {
++    pinkCape = undefined
++    throw error
++  })
++  return pinkCape
++}
+diff --git a/src/lib/purrlixWardrobe.ts b/src/lib/purrlixWardrobe.ts
+index 0997f95..7356634 100644
+--- a/src/lib/purrlixWardrobe.ts
++++ b/src/lib/purrlixWardrobe.ts
+@@ -1,3 +1,4 @@
++export const LOCAL_WARDROBE_CHANGED = 'purrlix-local-wardrobe-changed'
+ export const PURRLIX_CAPE_URL = '/capes/purrlix-pink.png'
+ export const PURRLIX_CAPE_ID = 'purrlix-pink'
+ 
+@@ -22,7 +23,8 @@ export const LOCAL_WARDROBE: readonly LocalItem[] = [
+ export type LocalLook = Partial<Record<WardrobeSlot, string>>
+ const key = (accountId: string) => 'purrlix-local-wardrobe:' + (accountId || 'guest')
+ type ReadStore = Pick<Storage, 'getItem'>
+-type WriteStore = Pick<Storage, 'setItem'>
++type WriteStore = Pick<Storage, 'setItem'> & Partial<ReadStore>
++export type LaunchCape = 'PURRLIX_PINK' | 'OFF'
+ 
+ export function capeIdOf(value: unknown): string | undefined {
+   if (value === PURRLIX_CAPE_ID || value === 'millida' || value === 'design:millida' || value === '/capes/millida.png') return PURRLIX_CAPE_ID
+@@ -46,9 +48,30 @@ export function readLocalLook(accountId: string, store?: ReadStore): LocalLook {
+   catch { return {} }
+ }
+ 
++function rawCape(raw: string | null | undefined): unknown {
++  try { return JSON.parse(raw ?? '{}')?.cape }
++  catch { return undefined }
++}
++
++export function launchCapePreference(accountId: string, store?: ReadStore): LaunchCape | undefined {
++  try {
++    const cape = rawCape((store ?? localStorage).getItem(key(accountId)))
++    if (capeIdOf(cape)) return 'PURRLIX_PINK'
++    if (cape === 'off') return 'OFF'
++  } catch {}
++  return undefined
++}
++
+ export function writeLocalLook(accountId: string, look: LocalLook, store?: WriteStore): boolean {
+   try {
+-    (store ?? localStorage).setItem(key(accountId), JSON.stringify(parseLocalLook(look)))
++    const target = store ?? localStorage
++    const storageKey = key(accountId)
++    const old = rawCape(target.getItem?.(storageKey))
++    const next = parseLocalLook(look)
++    // Other cosmetic changes never implicitly unset an untouched in-game cape.
++    if (!next.cape && (old === 'off' || capeIdOf(old))) next.cape = 'off'
++    target.setItem(storageKey, JSON.stringify(next))
++    if (!store && typeof window !== 'undefined') window.dispatchEvent(new Event(LOCAL_WARDROBE_CHANGED))
+     return true
+   } catch { return false }
+ }
+diff --git b/src/lib/setupPurrlixClient.ts b/src/lib/setupPurrlixClient.ts
+new file mode 100644
+index 0000000..5e47405
+--- /dev/null
++++ b/src/lib/setupPurrlixClient.ts
+@@ -0,0 +1,33 @@
++import { createProfile } from '../ipc/commands'
++import { hasTauri } from '../ipc/tauri'
++import { selectBuildForPlay, selectInstalledBuildForPlay } from '../state/playBuild'
++import { useProfiles } from '../state/profiles'
++
++export const PURRLIX_HUD_VERSION = '1.21.11'
++export const PURRLIX_HUD_LOADER = '0.18.4'
++const CLIENT_PROFILE = 'Purrlix Client'
++
++let pending: ReturnType<typeof setup> | undefined
++
++async function setup() {
++  if (!hasTauri()) throw new Error('Purrlix Client setup requires the desktop launcher.')
++  await useProfiles.getState().refresh()
++  const state = useProfiles.getState()
++  const existing = state.profiles.find((p) =>
++    (p.name === CLIENT_PROFILE || /^Purrlix Client \((?:[2-9]|[1-9][0-9]+)\)$/.test(p.name)) &&
++    p.version === PURRLIX_HUD_VERSION && p.loader === 'fabric' &&
++    p.loader_version === PURRLIX_HUD_LOADER && !state.guarded.includes(p.name),
++  )
++  const occupied = new Set(state.profiles.map((p) => p.name.toLowerCase()))
++  let name = CLIENT_PROFILE
++  for (let n = 2; occupied.has(name.toLowerCase()); n++) name = CLIENT_PROFILE + ' (' + n + ')'
++  const profile = existing ?? await createProfile(name, PURRLIX_HUD_VERSION, true, 'fabric', null, PURRLIX_HUD_LOADER)
++  if (existing) selectBuildForPlay(profile.name)
++  else selectInstalledBuildForPlay(profile)
++  return profile
++}
++
++/** Disallow duplicate profile creation when a setup button is re-entered during IPC. */
++export function setupPurrlixClient() {
++  return pending ??= setup().finally(() => { pending = undefined })
++}
+diff --git b/src/lib/usePurrlixLocalLook.ts b/src/lib/usePurrlixLocalLook.ts
+new file mode 100644
+index 0000000..9eb607a
+--- /dev/null
++++ b/src/lib/usePurrlixLocalLook.ts
+@@ -0,0 +1,22 @@
++import { useCallback, useMemo, useSyncExternalStore } from 'react'
++import { LOCAL_WARDROBE_CHANGED, parseLocalLook, readLocalLook } from './purrlixWardrobe'
++
++function subscribe(listener: () => void): () => void {
++  window.addEventListener(LOCAL_WARDROBE_CHANGED, listener)
++  window.addEventListener('storage', listener)
++  return () => {
++    window.removeEventListener(LOCAL_WARDROBE_CHANGED, listener)
++    window.removeEventListener('storage', listener)
++  }
++}
++
++const empty = () => '{}'
++
++export function usePurrlixLocalLook(accountId: string, enabled = true) {
++  const snapshot = useCallback(
++    () => (enabled ? JSON.stringify(readLocalLook(accountId)) : '{}'),
++    [accountId, enabled],
++  )
++  const raw = useSyncExternalStore(subscribe, snapshot, empty)
++  return useMemo(() => parseLocalLook(JSON.parse(raw)), [raw])
++}
+diff --git a/src/modals/Import.tsx b/src/modals/Import.tsx
+index 32985ce..f236a2b 100644
+--- a/src/modals/Import.tsx
++++ b/src/modals/Import.tsx
+@@ -7,6 +7,7 @@ import '../styles/pixel/build-extras.css'
+ import { FtbBrowser } from '../components/build/FtbBrowser'
+ import type { FoundInstance, ImportExtra } from '../ipc/commands'
+ import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { closeModal, openModal, showToast, useUi } from '../state/ui'
+ import { track } from '../lib/telemetry'
+ import { foundKey, leftBehindNote } from '../lib/imports'
+@@ -65,8 +66,7 @@ export function ImportModal({ localOnly = false }: { localOnly?: boolean }) {
+     importPackwiz(url)
+       .then((r) => {
+         track('build_import', { source: 'packwiz' })
+-        useProfiles.getState().setSelected(r.profile)
+-        void useProfiles.getState().refresh()
++        selectInstalledBuildForPlay(r.profile)
+         imported({ name: r.profile })
+         if (r.skipped.length) showToast(t('Не скачались: {list}', { list: r.skipped.join(', ') }), 'error')
+         close()
+@@ -88,8 +88,7 @@ export function ImportModal({ localOnly = false }: { localOnly?: boolean }) {
+     importPackFile()
+       .then((p) => {
+         track('build_import', { source: 'file', mc: p.version, loader: p.loader || (p.fabric ? 'fabric' : 'vanilla') })
+-        useProfiles.getState().setSelected(p.name)
+-        void useProfiles.getState().refresh()
++        selectInstalledBuildForPlay(p)
+         imported(p)
+         close()
+       })
+@@ -150,8 +149,7 @@ export function ImportModal({ localOnly = false }: { localOnly?: boolean }) {
+         track('build_import', { source: it.source, mc: it.version, loader: it.loader })
+         setRows((r) => ({ ...r, [i]: 'done' }))
+         dropPick(i)
+-        useProfiles.getState().setSelected(p.name)
+-        void useProfiles.getState().refresh()
++        selectInstalledBuildForPlay(p)
+         imported(p)
+         const note = leftBehindNote(left_behind)
+         if (note) showToast(note, 'error')
+@@ -350,8 +348,7 @@ export function ImportModal({ localOnly = false }: { localOnly?: boolean }) {
+             onClose={() => setFtbOpen(false)}
+             onInstalled={(p) => {
+               track('build_import', { source: 'ftb', mc: p.version, loader: p.loader || 'vanilla' })
+-              useProfiles.getState().setSelected(p.name)
+-              void useProfiles.getState().refresh()
++              selectInstalledBuildForPlay(p)
+               imported(p)
+               setFtbOpen(false)
+               close()
+diff --git a/src/modals/Overlays.tsx b/src/modals/Overlays.tsx
+index 2d2be0b..45febec 100644
+--- a/src/modals/Overlays.tsx
++++ b/src/modals/Overlays.tsx
+@@ -6,6 +6,7 @@ import { uiConfirm } from '../state/confirm'
+ import { useScreens } from '../state/screens'
+ import { useModpackVersions } from '../state/modpack'
+ import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { openImage } from '../components/lightboxStore'
+ import { backdropClose } from '../lib/dismiss'
+ import { tx, useT } from '../i18n'
+@@ -113,8 +114,7 @@ export function ModpackVersionsOverlay() {
+                               run: () => installModpackVersion(slug, v.id),
+                               onDone: (p) => {
+                                 close()
+-                                useProfiles.getState().setSelected(p.name)
+-                                void useProfiles.getState().refresh()
++                                selectInstalledBuildForPlay(p)
+                                 showToast(t('«{name}» установлена — жми «Играть»', { name: p.name }), 'ok', 'achievement')
+                               },
+                               onError: (er) => {
+diff --git a/src/modals/Project.tsx b/src/modals/Project.tsx
+index 6a6b007..94a9a22 100644
+--- a/src/modals/Project.tsx
++++ b/src/modals/Project.tsx
+@@ -29,6 +29,7 @@ import { runInstall, stopInstall, useInstalls } from '../state/installs'
+ import { trackTimed } from '../lib/telemetry'
+ import { uiConfirm } from '../state/confirm'
+ import { useProfiles } from '../state/profiles'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { openCfProject, openMillidaProject, openProject, useProject } from '../state/project'
+ import { catalogTargetBuild, useMods } from '../state/mods'
+ import { isInstalledInBuild } from '../lib/catalogInstalled'
+@@ -374,8 +375,7 @@ export function ProjectModal() {
+           source: isCf ? 'curseforge' : 'modrinth',
+         })
+         installed()
+-        useProfiles.getState().setSelected(p.name)
+-        void useProfiles.getState().refresh()
++        selectInstalledBuildForPlay(p)
+         showToast(t('Сборка «{name}» готова — жми «Играть»', { name: p.name }), 'ok', 'achievement')
+       },
+       onError: (err) => {
+diff --git a/src/screens/Play.tsx b/src/screens/Play.tsx
+index 0d6ceb3..5222c76 100644
+--- a/src/screens/Play.tsx
++++ b/src/screens/Play.tsx
+@@ -5,8 +5,6 @@ import { BuildIcon } from '../components/playhub/BuildIcon'
+ import { Installs } from '../components/Installs'
+ import { RunningGames } from '../components/lobby/RunningGames'
+ import { LobbyFigure } from '../components/lobby/LobbyFigure'
+-import { PurrlixPublicServers } from '../components/lobby/PurrlixPublicServers'
+-import { usePurrlixServerPanel } from '../state/purrlixServerPanel'
+ import { EmoteBubble } from '../components/lobby/EmoteBubble'
+ import { PartyBar } from '../components/lobby/PartyBar'
+ import { PartyPanel } from '../components/lobby/PartyPanel'
+@@ -93,7 +91,6 @@ let greetingDeadline = 0
+ export function Play({ on, localOnly = false }: { on: boolean; localOnly?: boolean }) {
+   const t = useT()
+   const profiles = useProfiles((s) => s.profiles)
+-  const serversOpen = usePurrlixServerPanel((s) => s.open)
+   const [greetingVisible, setGreetingVisible] = useState(() => !greetingDeadline || performance.now() < greetingDeadline)
+   useEffect(() => {
+     if (!localOnly || !on) return
+@@ -282,12 +279,11 @@ export function Play({ on, localOnly = false }: { on: boolean; localOnly?: boole
+         <LobbyAmbience on={on} />
+ 
+       </div>
+-      <LobbyFigure />
++      <LobbyFigure purrlix={localOnly} />
+       {!localOnly && <PartyBar on={on} />}
+       {!localOnly && <EmoteBubble />}
+       {/* Баннер справа виден всем, и новичкам тоже: реклама на самом видном месте (владелец 11.10.2026). */}
+       {!localOnly && (social ? <PartyPanel on={on} mode={mode} modeTitle={modeTitle} /> : <Recommend on={on} />)}
+-      {localOnly && on && serversOpen && <PurrlixPublicServers />}
+       {/* Левый край — как в Brawl Stars: крупный сундук и под ним разделы.
+           Боковой полосы на главной нет (владелец 23.09.2026). */}
+       {/* Ежедневный бонус живёт в магазине (правка владельца 21:43): плитки
+@@ -302,7 +298,7 @@ export function Play({ on, localOnly = false }: { on: boolean; localOnly?: boole
+           {!localOnly && <ServersTile on={!!on} />}
+           {localOnly && <>
+             {greetingVisible && <div className="purrlix-home-greeting">
+-              <p>YOUR MINECRAFT LOBBY</p>
++              <p>Purrlix Launcher</p>
+               <h1>Welcome back{playerName ? ', ' + playerName : ''}!</h1>
+               <span>Your builds, mods and worlds in one place.</span>
+             </div>}
+diff --git b/src/screens/PurrlixHud.tsx b/src/screens/PurrlixHud.tsx
+new file mode 100644
+index 0000000..42bff02
+--- /dev/null
++++ b/src/screens/PurrlixHud.tsx
+@@ -0,0 +1,67 @@
++import { useRef, useState } from 'react'
++import { Icon } from '../components/Icon'
++import { PurrlixPerformance } from '../components/PurrlixPerformance'
++import { hasTauri } from '../ipc/tauri'
++import { PURRLIX_HUD_LOADER, PURRLIX_HUD_VERSION, setupPurrlixClient } from '../lib/setupPurrlixClient'
++import { setScreen, showToast } from '../state/ui'
++import '../styles/pixel/purrlix-tools.css'
++
++export function PurrlixHud() {
++  const [busy, setBusy] = useState(false)
++  const locking = useRef(false)
++
++  async function setup() {
++    if (locking.current) return
++    if (!hasTauri()) { showToast('Open the Windows launcher to set up Purrlix Client.', 'error'); return }
++    locking.current = true
++    setBusy(true)
++    try {
++      await setupPurrlixClient()
++      setScreen('play')
++      showToast('Purrlix Client selected. Click Play to set up the HUD and local capes automatically.', 'ok')
++    } catch {
++      showToast('Could not set up Purrlix Client. Try again or select a compatible Fabric build.', 'error')
++    } finally {
++      locking.current = false
++      setBusy(false)
++    }
++  }
++
++  return (
++    <section className="screen on purrlix-tools-page" aria-labelledby="purrlix-hud-title">
++      <div className="purrlix-tools-wrap">
++        <div className="purrlix-tools-title">
++          <p className="purrlix-tools-eyebrow">IN-GAME TOOLS</p>
++          <h1 id="purrlix-hud-title">Purrlix HUD</h1>
++          <p>See your frame rate and coordinates without opening Minecraft’s debug screen.</p>
++        </div>
++        <div className="purrlix-hud-grid">
++          <article className="purrlix-hud-card">
++            <Icon id="i-eye" />
++            <div><h2>FPS counter</h2><p>Show your current frame rate while you play.</p></div>
++          </article>
++          <article className="purrlix-hud-card">
++            <Icon id="i-map" />
++            <div><h2>Coordinates</h2><p>Keep X, Y and Z visible as you explore.</p></div>
++          </article>
++        </div>
++        <div className="purrlix-hud-setup">
++          <h2>Set up in three steps</h2>
++          <ol>
++            <li>Set up or select the Purrlix Client build.</li>
++            <li>Click <strong>Play</strong> on Home. The launcher adds the HUD mod automatically on supported builds.</li>
++            <li>Enter a world, then press <kbd>Right Shift</kbd> to change your HUD controls.</li>
++          </ol>
++          <p>Minecraft Java {PURRLIX_HUD_VERSION} · Fabric Loader {PURRLIX_HUD_LOADER} or newer · Java 21 or newer</p>
++          <div className="purrlix-hud-actions">
++            <button type="button" className="btn md primary" disabled={busy} onClick={() => void setup()}>
++              {busy ? 'Setting up…' : 'Set up Purrlix Client'}
++            </button>
++            <button type="button" className="btn md secondary" onClick={() => setScreen('builds')}>Open My builds</button>
++          </div>
++        </div>
++        <PurrlixPerformance />
++      </div>
++    </section>
++  )
++}
+diff --git a/src/screens/PurrlixLibrary.tsx b/src/screens/PurrlixLibrary.tsx
+index 19a735c..ec38693 100644
+--- a/src/screens/PurrlixLibrary.tsx
++++ b/src/screens/PurrlixLibrary.tsx
+@@ -1,14 +1,16 @@
+ import { useEffect, useRef, useState, type FormEvent } from 'react'
+ import { Icon } from '../components/Icon'
+ import { BuildIcon } from '../components/playhub/BuildIcon'
+-import { createProfile, installContent, installModpack, type Profile } from '../ipc/commands'
++import { installContent, installModpack } from '../ipc/commands'
+ import { hasTauri } from '../ipc/tauri'
+ import { MODRINTH_API, openExt } from '../lib/api'
+ import { LOADER_NAME } from '../lib/format'
++import { PURRLIX_HUD_VERSION, setupPurrlixClient } from '../lib/setupPurrlixClient'
+ import { uiConfirm } from '../state/confirm'
+ import { openBuildSettings, type InstanceContentKind } from '../state/instance'
+ import { useLobby } from '../state/lobbyMode'
+ import { useProfiles } from '../state/profiles'
++import { selectBuildForPlay, selectInstalledBuildForPlay } from '../state/playBuild'
+ import { openModal, setScreen, showToast } from '../state/ui'
+ import '../styles/pixel/purrlix-library.css'
+ 
+@@ -44,9 +46,6 @@ const performanceMods = [
+   { slug: 'lithium', title: 'Lithium' },
+ ]
+ 
+-const CLIENT_VERSION = '1.21.11'
+-const CLIENT_LOADER = '0.18.4'
+-const CLIENT_PROFILE = 'Purrlix Client'
+ const validSlug = (slug: unknown): slug is string => typeof slug === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(slug)
+ 
+ function catalogArtwork(value: unknown): string | undefined {
+@@ -71,12 +70,6 @@ function bannerFromProject(project: { gallery?: unknown }) {
+   }
+ }
+ 
+-/** Make a profile the mode in the Play lobby as well as the selected library card. */
+-function selectProfile(p: Profile) {
+-  useProfiles.getState().setSelected(p.name)
+-  useLobby.getState().pick({ kind: 'build', name: p.name })
+-}
+-
+ export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean }) {
+   const profiles = useProfiles((s) => s.profiles)
+   const selected = useProfiles((s) => s.selected)
+@@ -130,23 +123,11 @@ export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean
+     creatingClient.current = true
+     setClientBusy(true)
+     try {
+-      await useProfiles.getState().refresh()
+-      const state = useProfiles.getState()
+-      const existing = state.profiles.find((p) =>
+-        (p.name === CLIENT_PROFILE || /^Purrlix Client \((?:[2-9]|[1-9][0-9]+)\)$/.test(p.name)) &&
+-        p.version === CLIENT_VERSION && p.loader === 'fabric' &&
+-        p.loader_version === CLIENT_LOADER && !state.guarded.includes(p.name),
+-      )
+-      const occupied = new Set(state.profiles.map((p) => p.name.toLowerCase()))
+-      let name = CLIENT_PROFILE
+-      for (let n = 2; occupied.has(name.toLowerCase()); n++) name = CLIENT_PROFILE + ' (' + n + ')'
+-      const profile = existing ?? await createProfile(name, CLIENT_VERSION, true, 'fabric', null, CLIENT_LOADER)
+-      await state.refresh()
+-      selectProfile(profile)
++      await setupPurrlixClient()
+       setScreen('play')
+       showToast('Purrlix Client selected. Click Play to set up the HUD and local capes automatically.', 'ok')
+     } catch {
+-      showToast('Could not set up the Purrlix Client build. Try again or use a Fabric ' + CLIENT_VERSION + ' build.', 'error')
++      showToast('Could not set up the Purrlix Client build. Try again or use a Fabric ' + PURRLIX_HUD_VERSION + ' build.', 'error')
+     } finally {
+       setClientBusy(false)
+       creatingClient.current = false
+@@ -234,10 +215,9 @@ export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean
+       if (!confirmed) return
+       setInstalling(project.slug)
+       const profile = await installModpack(project.slug)
+-      selectProfile(profile)
+-      void useProfiles.getState().refresh()
++      selectInstalledBuildForPlay(profile)
+       changeTab('library')
+-      showToast(profile.name + ' added to My modpacks.', 'ok')
++      showToast(profile.name + ' installed and selected for Play.', 'ok')
+     } catch {
+       showToast('That pack could not be installed. Check its Modrinth project page or try importing a .mrpack.', 'error')
+     } finally {
+@@ -358,11 +338,11 @@ export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean
+               <div className="pl-build-grid">
+                 {profiles.map((p) => (
+                   <article key={p.name} className={'pl-build-card' + (active?.name === p.name ? ' pl-active' : '')}>
+-                    <button type="button" className="pl-build-details" aria-label={'Manage ' + p.name} onClick={() => { selectProfile(p); openBuildSettings(p.name) }}>
++                    <button type="button" className="pl-build-details" aria-label={'Manage ' + p.name} onClick={() => { selectBuildForPlay(p.name); openBuildSettings(p.name) }}>
+                       <BuildIcon icon={p.icon} name={p.name} size={48} />
+                       <span className="pl-build-label"><strong>{p.name}</strong><span>{LOADER_NAME(p)} · Minecraft {p.version}</span></span>
+                     </button>
+-                    <button type="button" className={'btn sm ' + (active?.name === p.name ? 'primary' : 'secondary')} aria-pressed={active?.name === p.name} onClick={() => selectProfile(p)}>{active?.name === p.name ? 'Selected' : 'Select for Play'}</button>
++                    <button type="button" className={'btn sm ' + (active?.name === p.name ? 'primary' : 'secondary')} aria-pressed={active?.name === p.name} onClick={() => selectBuildForPlay(p.name)}>{active?.name === p.name ? 'Selected' : 'Select for Play'}</button>
+                   </article>
+                 ))}
+               </div>
+@@ -397,7 +377,7 @@ export function PurrlixLibrary({ startOnMods = false }: { startOnMods?: boolean
+             {active ? (
+               <label>Install into <select aria-label="Install into build" value={active.name} disabled={!!installing} onChange={(e) => {
+                 const build = profiles.find((p) => p.name === e.target.value)
+-                if (build) { selectProfile(build); setInstallResult('') }
++                if (build) { selectBuildForPlay(build.name); setInstallResult('') }
+               }}>
+                 {profiles.map((p) => <option value={p.name} key={p.name}>{p.name} · {LOADER_NAME(p)} {p.version}</option>)}
+               </select></label>
+diff --git b/src/screens/PurrlixServers.tsx b/src/screens/PurrlixServers.tsx
+new file mode 100644
+index 0000000..f8de9b2
+--- /dev/null
++++ b/src/screens/PurrlixServers.tsx
+@@ -0,0 +1,17 @@
++import { PurrlixPublicServers } from '../components/lobby/PurrlixPublicServers'
++import '../styles/pixel/purrlix-tools.css'
++
++export function PurrlixServers() {
++  return (
++    <section className="screen on purrlix-tools-page" aria-label="My Servers">
++      <div className="purrlix-tools-wrap">
++        <div className="purrlix-tools-title">
++          <p className="purrlix-tools-eyebrow">MULTIPLAYER</p>
++          <h1>Servers</h1>
++          <p>See server status and keep your favorite Minecraft Java addresses in one place.</p>
++        </div>
++        <PurrlixPublicServers />
++      </div>
++    </section>
++  )
++}
+diff --git a/src/screens/registry.ts b/src/screens/registry.ts
+index fb555ae..95c254a 100644
+--- a/src/screens/registry.ts
++++ b/src/screens/registry.ts
+@@ -15,6 +15,8 @@ const loaders = {
+   plus: () => import('./Plus'),
+   builds: () => import('./Builds'),
+   servers: () => import('./Servers'),
++  myservers: () => import('./PurrlixServers'),
++  hud: () => import('./PurrlixHud'),
+   mods: () => import('./Mods'),
+   skins: () => import('./Skins'),
+   rubies: () => import('./Rubies'),
+@@ -45,6 +47,8 @@ export const Premium = lazy(() => open('premium').then((m) => ({ default: m.Prem
+ export const Plus = lazy(() => open('plus').then((m) => ({ default: m.Plus })))
+ export const Builds = lazy(() => open('builds').then((m) => ({ default: m.Builds })))
+ export const Servers = lazy(() => open('servers').then((m) => ({ default: m.Servers })))
++export const PurrlixServers = lazy(() => open('myservers').then((m) => ({ default: m.PurrlixServers })))
++export const PurrlixHud = lazy(() => open('hud').then((m) => ({ default: m.PurrlixHud })))
+ export const Mods = lazy(() => open('mods').then((m) => ({ default: m.Mods })))
+ export const Skins = lazy(() => open('skins').then((m) => ({ default: m.Skins })))
+ export const Rubies = lazy(() => open('rubies').then((m) => ({ default: m.Rubies })))
+diff --git b/src/state/playBuild.ts b/src/state/playBuild.ts
+new file mode 100644
+index 0000000..8ee9b9a
+--- /dev/null
++++ b/src/state/playBuild.ts
+@@ -0,0 +1,20 @@
++import type { Profile } from '../ipc/commands'
++import { useLobby } from './lobbyMode'
++import { useProfiles } from './profiles'
++
++/** The content target and the persisted Home Play target are separate stores. */
++export function selectBuildForPlay(name: string) {
++  useProfiles.getState().setSelected(name)
++  useLobby.getState().pick({ kind: 'build', name })
++}
++
++/** Add and select a successfully installed pack, without waiting on the list IPC. */
++export function selectInstalledBuildForPlay(profile: Profile | string) {
++  const state = useProfiles.getState()
++  if (typeof profile === 'string') selectBuildForPlay(profile)
++  else {
++    state.rememberInstalled(profile)
++    useLobby.getState().pick({ kind: 'build', name: profile.name })
++  }
++  void state.refresh()
++}
+diff --git a/src/state/profiles.test.ts b/src/state/profiles.test.ts
+index 4b11fd9..c92d7ef 100644
+--- a/src/state/profiles.test.ts
++++ b/src/state/profiles.test.ts
+@@ -36,3 +36,24 @@ test('a failed read keeps the list instead of emptying it', async () => {
+   await useProfiles.getState().refresh()
+   expect(useProfiles.getState().profiles.map((p) => p.name)).toEqual(['Arcania'])
+ })
++
++test('a successful install is visible immediately even while a stale profile read is pending', async () => {
++  useProfiles.setState({ profiles: [prof('Old')], selected: 'Old' })
++  answers = [() => later(15, [prof('Old')])]
++  const oldRead = useProfiles.getState().refresh()
++
++  useProfiles.getState().rememberInstalled(prof('New pack'))
++  expect(useProfiles.getState().profiles.map((p) => p.name)).toEqual(['Old', 'New pack'])
++  expect(useProfiles.getState().selected).toBe('New pack')
++
++  await oldRead
++  expect(useProfiles.getState().profiles.map((p) => p.name)).toEqual(['Old', 'New pack'])
++  expect(useProfiles.getState().selected).toBe('New pack')
++})
++
++test('reinstalling a pack refreshes its existing card instead of creating a duplicate', () => {
++  useProfiles.setState({ profiles: [prof('Old'), prof('New pack')], selected: 'Old' })
++  useProfiles.getState().rememberInstalled({ ...prof('New pack'), version: '1.21.11' })
++  expect(useProfiles.getState().profiles.map((p) => [p.name, p.version])).toEqual([['Old', '1.20.1'], ['New pack', '1.21.11']])
++  expect(useProfiles.getState().selected).toBe('New pack')
++})
+diff --git a/src/state/profiles.ts b/src/state/profiles.ts
+index 490d829..ef4ca18 100644
+--- a/src/state/profiles.ts
++++ b/src/state/profiles.ts
+@@ -30,6 +30,7 @@ interface ProfilesState {
+   groups: ProfileGroups
+   ctxLocked: boolean
+   setSelected: (name: string | null) => void
++  rememberInstalled: (profile: Profile) => void
+   setCtxLocked: (v: boolean) => void
+   refresh: () => Promise<void>
+ }
+@@ -43,6 +44,17 @@ export const useProfiles = create<ProfilesState>((set, get) => ({
+   groups: {},
+   ctxLocked: true,
+   setSelected: (name) => set({ selected: name }),
++  rememberInstalled: (profile) => {
++    // The successful core command is authoritative. An older list request must
++    // not briefly erase a new pack and make the Home card fall back to another.
++    ++refreshSeq
++    set(({ profiles }) => ({
++      selected: profile.name,
++      profiles: profiles.some((p) => p.name === profile.name)
++        ? profiles.map((p) => p.name === profile.name ? profile : p)
++        : [...profiles, profile],
++    }))
++  },
+   setCtxLocked: (v) => set({ ctxLocked: v }),
+   refresh: async () => {
+     // Списки приходят не по порядку: ответ, начатый до установки сборки, мог прийти после свежего
+diff --git a/src/state/ui.ts b/src/state/ui.ts
+index 449e08a..a9c9a45 100644
+--- a/src/state/ui.ts
++++ b/src/state/ui.ts
+@@ -13,6 +13,8 @@ export type ScreenId =
+   | 'plus'
+   | 'builds'
+   | 'servers'
++  | 'myservers'
++  | 'hud'
+   | 'mods'
+   | 'skins'
+   | 'rubies'
+diff --git a/src/styles/pixel/lobby.css b/src/styles/pixel/lobby.css
+index c57118a..ae16333 100644
+--- a/src/styles/pixel/lobby.css
++++ b/src/styles/pixel/lobby.css
+@@ -899,3 +899,26 @@ body:has(#s-play.on) #toast { bottom: auto; top: 72px; }
+   .purrlix-home-guide { padding: 9px; gap: 8px; }
+   .purrlix-home-guide-item small { display: none; }
+ }
++
++/* Back cosmetics stay attached to the same avatar; provide a way to turn it without dragging. */
++.purrlix-local-lobby .purrlix-lobby-look-controls {
++  position: absolute;
++  z-index: 1;
++  top: clamp(16px, 9%, 64px);
++  left: 50%;
++  translate: -50% 0;
++  display: flex;
++  gap: 6px;
++}
++.purrlix-lobby-look-controls button {
++  cursor: pointer;
++  background: #271944;
++  outline-offset: 3px;
++  white-space: nowrap;
++}
++
++/* A WebGL-free fallback keeps cosmetics visible on low-end graphics and before the 3D scene comes up. */
++.purrlix-lobby-flat-model { position: relative; height: 100%; aspect-ratio: 1 / 2; display: grid; place-items: center; }
++.purrlix-lobby-flat-model .flat-figure { position: relative; z-index: 1; }
++.purrlix-lobby-flat-model .pw-flat-cape { left: -4%; }
++.purrlix-lobby-flat-model .pw-flat-back { right: -5%; }
+diff --git a/src/styles/pixel/purrlix-public-servers.css b/src/styles/pixel/purrlix-public-servers.css
+index b522f20..a77dfab 100644
+--- a/src/styles/pixel/purrlix-public-servers.css
++++ b/src/styles/pixel/purrlix-public-servers.css
+@@ -1,4 +1,4 @@
+-.purrlix-public-servers { position:absolute; z-index:5; top:20px; right:20px; width:clamp(245px,25vw,330px); max-width:calc(100% - 40px); padding:13px; color:#fff; background:#1d152eea; border:2px solid #7c62ac; box-shadow:0 6px 0 #180f2e,0 12px 24px #140c3038; }
++.purrlix-public-servers { position:relative; width:min(100%,620px); padding:13px; color:#fff; background:#1d152eea; border:2px solid #7c62ac; box-shadow:0 6px 0 #180f2e,0 12px 24px #140c3038; }
+ .purrlix-public-servers header { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:10px; }
+ .purrlix-public-servers header p { color:#d3b9ff; font-size:9px; font-weight:800; letter-spacing:.13em; margin:0 0 3px; }
+ .purrlix-public-servers h2 { color:#fff; font-size:19px; line-height:1.1; margin:0; font-weight:900; }
+@@ -20,9 +20,6 @@
+ .purrlix-server-status small { font-size:10px; font-variant-numeric:tabular-nums; }
+ .purrlix-server-note { display:flex; align-items:center; gap:5px; margin-top:8px; color:#dac9f2; font-size:10px; }
+ .purrlix-server-note svg { width:13px; height:13px; }
+-@media (max-width:760px) { .purrlix-public-servers { right:12px; top:88px; width:235px; padding:9px; } }
+-@media (max-height:580px) { .purrlix-public-servers { top:12px; } }
+-.purrlix-public-servers ul { max-height:175px; overflow:auto; scrollbar-width:thin; }
+ .purrlix-server-actions { display:flex; align-items:center; gap:4px; }
+ .purrlix-public-servers .btn.purrlix-server-add { padding-inline:8px; font-size:11px; }
+ .purrlix-server-icon.custom { color:#e7d9ff; background:#4f3877; }
+diff --git b/src/styles/pixel/purrlix-tools.css b/src/styles/pixel/purrlix-tools.css
+new file mode 100644
+index 0000000..c8e883e
+--- /dev/null
++++ b/src/styles/pixel/purrlix-tools.css
+@@ -0,0 +1,38 @@
++.purrlix-tools-page {
++  min-block-size: 100%;
++  color: #fbf7ff;
++  background: radial-gradient(ellipse at 24% 0%, #352551 0%, transparent 56%), #181122;
++}
++.purrlix-tools-wrap {
++  inline-size: min(100%, 830px);
++  padding: clamp(18px, 4vw, 42px);
++  margin-inline: auto;
++  display: grid;
++  gap: 18px;
++}
++.purrlix-tools-title { display: grid; gap: 7px; }
++.purrlix-tools-title h1 { margin: 0; font-size: clamp(25px, 4vw, 42px); line-height: 1.1; }
++.purrlix-tools-title p { margin: 0; color: #dfd0f1; }
++.purrlix-tools-title .purrlix-tools-eyebrow {
++  color: #d7b4ff;
++  font-size: 10px;
++  font-weight: 800;
++  letter-spacing: .14em;
++}
++.purrlix-hud-grid {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
++  gap: 12px;
++}
++.purrlix-hud-card, .purrlix-hud-setup {
++  padding: 16px;
++  border: 1px solid #75569e;
++  background: #2b203d;
++}
++.purrlix-hud-card { display: flex; align-items: center; gap: 12px; }
++.purrlix-hud-card > svg { width: 22px; height: 22px; color: #d4a6ff; flex: none; }
++.purrlix-hud-card h2, .purrlix-hud-setup h2 { margin: 0 0 5px; font-size: 17px; }
++.purrlix-hud-card p, .purrlix-hud-setup p { margin: 0; color: #ded0f0; }
++.purrlix-hud-setup ol { display: grid; gap: 6px; padding-inline-start: 18px; }
++.purrlix-hud-setup kbd { padding: 2px 5px; border: 1px solid #8d70b4; background: #211631; }
++.purrlix-hud-actions { display: flex; gap: 9px; flex-wrap: wrap; margin-block-start: 15px; }
+diff --git a/src/styles/pixel/purrlix-wardrobe.css b/src/styles/pixel/purrlix-wardrobe.css
+index 08783e5..3c8f3dd 100644
+--- a/src/styles/pixel/purrlix-wardrobe.css
++++ b/src/styles/pixel/purrlix-wardrobe.css
+@@ -3,12 +3,13 @@
+ .pw-stage, .pw-panel { min-width: 0; min-height: 0; border: 1px solid #76539370; border-radius: 16px; background: #1a1128; }
+ .pw-stage { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; isolation: isolate; }
+ .pw-stage-pixels { position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .72; overflow: hidden; }
++.pw-stage-pixels > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+ .pw-stage-title, .pw-stage-footer { display: flex; align-items: center; gap: 8px; padding: 12px; z-index: 1; color: #faf0ff; }
+ .pw-stage-title > span:last-child { margin-left: auto; color: #ecd8fc; overflow: hidden; text-overflow: ellipsis; }
+ .pw-stage-footer { justify-content: space-between; background: #22143590; }
+ .pw-dot { width: 7px; height: 7px; background: #f3a4eb; box-shadow: 0 0 12px #af70fb; }
+ .pw-stage-image { position: relative; min-height: 260px; display: grid; place-items: center; }
+-.pw-canvas { position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
++.pw-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
+ .pw-canvas:active { cursor: grabbing; }
+ .pw-canvas[hidden] { display: none; }
+ .pw-flat { position: absolute; inset: 10% auto 10%; aspect-ratio: 1 / 2; display: grid; place-items: center; }
+diff --git a/src-tauri/src/engine/game/fpsboost.rs b/src-tauri/src/engine/game/fpsboost.rs
+index 9b62139..403d0fc 100644
+--- a/src-tauri/src/engine/game/fpsboost.rs
++++ b/src-tauri/src/engine/game/fpsboost.rs
+@@ -126,6 +126,12 @@ fn forge_set_exists(game_version: &str) -> bool {
+     key.first() != Some(&1) || key.get(1).is_some_and(|m| *m >= 16)
+ }
+ 
++/// The active slot set must use the same Sodium driver allow/avoid decision as
++/// the optional pin table. Only the Sodium candidate is affected.
++fn skip_sodium_on_driver(slug: &str, issue: bool) -> bool {
++    slug == "sodium" && issue
++}
++
+ /// A mod whose files Modrinth tags for a loader and game version, yet which
+ /// stops the game on start there. Tags cannot say it: Sodium for 26.3 declares
+ /// no NeoForge range, while its NeoForge mixin targets a method NeoForge
+@@ -642,6 +648,7 @@ async fn enable(app: &AppHandle, profile: &str, keep_options: bool, video_rows:
+         .collect();
+     let jars = enabled_jars(profile);
+     let optifine = optifine_among(&jars);
++    let bad_driver = super::gpu::driver_issue().is_some();
+     let before = settings_of(profile);
+     let was_on = before["fpsBoost"].as_bool().unwrap_or(false);
+ 
+@@ -671,6 +678,12 @@ async fn enable(app: &AppHandle, profile: &str, keep_options: bool, video_rows:
+         let mut picked: Option<(&str, Value)> = None;
+         let mut refused: Option<String> = None;
+         for slug in slot.install {
++            if skip_sodium_on_driver(slug, bad_driver) {
++                if refused.is_none() {
++                    refused = Some(format!("{} — старый драйвер видеокарты", slug));
++                }
++                continue;
++            }
+             if let Some(why) = known_broken(&loader, &version, &loader_build, slug) {
+                 if refused.is_none() {
+                     refused = Some(format!("{} — {}", slug, why));
+@@ -706,7 +719,6 @@ async fn enable(app: &AppHandle, profile: &str, keep_options: bool, video_rows:
+     }
+ 
+     if let Some(pins) = &pinned {
+-        let bad_driver = super::gpu::driver_issue();
+         let total = pins.len().max(1);
+         for (i, pin) in pins.iter().enumerate() {
+             emit(app, "fpsboost", 10.0 + 70.0 * (i as f32 / total as f32), &format!("Ставим {}…", pin.slug));
+@@ -716,7 +728,7 @@ async fn enable(app: &AppHandle, profile: &str, keep_options: bool, video_rows:
+             }
+             // Sodium does not start on these drivers (Sodium wiki): the build
+             // stays without it and the interface offers the vendor's driver page.
+-            if pin.slot == "renderer" && bad_driver.is_some() {
++            if pin.slot == "renderer" && bad_driver {
+                 skipped.push(format!("{} — старый драйвер видеокарты", pin.slug));
+                 continue;
+             }
+@@ -922,6 +934,15 @@ pub(super) fn boost_off_for_preset(profile: &str) -> Result<FpsBoostState, Strin
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn slot_driver_guard_only_refuses_sodium_on_a_known_bad_driver() {
++        assert!(skip_sodium_on_driver("sodium", true));
++        assert!(!skip_sodium_on_driver("sodium", false));
++        assert!(!skip_sodium_on_driver("lithium", true));
++        assert!(!skip_sodium_on_driver("vulkanmod", true));
++        assert!(!skip_sodium_on_driver("embeddium", true));
++    }
++
+     /// Набор из интерфейса проходит, только если он целиком из графических
+     /// ключей с простыми значениями; иначе ставится общий.
+     #[test]
+diff --git a/src-tauri/src/engine/game/pipeline/mod.rs b/src-tauri/src/engine/game/pipeline/mod.rs
+index e7f313f..af3d024 100644
+--- a/src-tauri/src/engine/game/pipeline/mod.rs
++++ b/src-tauri/src/engine/game/pipeline/mod.rs
+@@ -514,6 +514,10 @@ pub(crate) struct LaunchAsk {
+ 
+ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) -> Result<String, String> {
+     let LaunchAsk { version_id, nick, with_fabric, ram_mb, profile, auth: auth_source, quick } = ask;
++    let purrlix_cape = match &auth_source {
++        AuthSource::Account(Some(auth)) => super::purrlix_client::wardrobe_cape_arg(auth.purrlix_cape.as_deref()),
++        _ => None,
++    };
+     check_cancel()?;
+     let _slot = match claim_profile_start(&profile, || emit(&app, "files", 2.0, "Останавливаем прошлый запуск этой сборки…")).await {
+         Ok(slot) => slot,
+@@ -708,6 +712,7 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+     let java_major = java_major_of_bin(&java);
+     // Bundled Purrlix Client is local-only. This is the actual Play path, after
+     // the loader is resolved and the final existing mod set is available.
++    let mut bundled_purrlix_ready = false;
+     if purrlix_local_mods && super::purrlix_client::compatible(
+             ready.v["id"].as_str().unwrap_or(&game_version),
+             &loader_id,
+@@ -729,12 +734,15 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+                 warn(&app, &format!("Purrlix HUD not installed: {reason} ({file}). Your mods were not changed."));
+             }
+             Ok(Some(Err(e))) => warn(&app, &format!("Purrlix HUD setup skipped: {e}. The game will still start.")),
++            Ok(Some(Ok(super::purrlix_client::Setup::Installed
++                | super::purrlix_client::Setup::Upgraded
++                | super::purrlix_client::Setup::AlreadyPresent))) => bundled_purrlix_ready = true,
+             Err(e) => warn(&app, &format!("Purrlix HUD setup could not finish: {e}")),
+             _ => {}
+         }
+     }
+     check_cancel()?;
+-    let args = jvm_args(&ArgsInput {
++    let mut args = jvm_args(&ArgsInput {
+         v: &ready.v,
+         main_class: &ready.main_class,
+         classpath: &ready.classpath,
+@@ -755,6 +763,11 @@ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) ->
+         java_major,
+         platform: &platform,
+     });
++    if bundled_purrlix_ready {
++        if let Some(cape) = purrlix_cape {
++            args.insert(1, cape.into());
++        }
++    }
+     // Токен для мода — узкий, из /launcher/mod-session; нет его — мод без входа.
+     // Millida mod token: short, separate from the Microsoft account token, taken from the Millida API (/launcher/mod-session).
+     let mod_token = if mods.own_mod {
+diff --git a/src-tauri/src/engine/game/purrlix_client.rs b/src-tauri/src/engine/game/purrlix_client.rs
+index 9189a46..8cd1a2d 100644
+--- a/src-tauri/src/engine/game/purrlix_client.rs
++++ b/src-tauri/src/engine/game/purrlix_client.rs
+@@ -14,6 +14,18 @@ const OLD_NAME: &str = "Purrlix-Splash-Fabric-1.21.11.jar";
+ const ID: &str = "purrlix_splash";
+ const OLD_LEN: u64 = 316080;
+ const OLD_HASH: &str = "080b48bf7d5d863078e30930f9a389b640ae19377002fd051d455fb54a386a6f";
++// Known previous Windows bundles, including the separately shared logo update.
++const PREVIOUS_CLIENTS: [(u64, &str); 2] = [
++    (328381, "3c9b2849b0e46a429aeadecb432bb29c33fb25ca095534ccb58658a465ecad37"),
++    (331595, "0920a831660e5dbd657fa295e845e09b20bf98b147773745a8b4637ad0be095c"),
++];
++pub(super) fn wardrobe_cape_arg(cape: Option<&str>) -> Option<&'static str> {
++    match cape {
++        Some("PURRLIX_PINK") => Some("-Dpurrlix.wardrobe.cape=PURRLIX_PINK"),
++        Some("OFF") => Some("-Dpurrlix.wardrobe.cape=OFF"),
++        _ => None,
++    }
++}
+ const METADATA_LIMIT: u64 = 1024 * 1024;
+ const NESTED_LIMIT: u64 = 32 * 1024 * 1024;
+ const MAX_NESTED_DEPTH: u8 = 6;
+@@ -198,7 +210,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+     let jar_hash = format!("{:x}", Sha256::digest(jar));
+     let mut current = 0;
+     let mut disabled = false;
+-    let mut old: Option<PathBuf> = None;
++    let mut old: Option<(PathBuf, u64, &str, bool)> = None;
+     for entry in fs::read_dir(&mods).map_err(fs_error)? {
+         let entry = entry.map_err(fs_error)?;
+         let name = entry.file_name().to_string_lossy().into_owned();
+@@ -255,16 +267,28 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+             if current > 1 {
+                 return Ok(conflict("multiple copies of Purrlix Client are installed"));
+             }
+-        } else if ids.purrlix && matches_bytes(&path, old_len, old_hash).map_err(fs_error)? {
+-            if old.replace(path).is_some() {
++        } else if reserved || ids.purrlix {
++            let mut previous = None;
++            if ids.purrlix {
++                if matches_bytes(&path, old_len, old_hash).map_err(fs_error)? {
++                    previous = Some((old_len, old_hash, false));
++                } else {
++                    for (len, hash) in PREVIOUS_CLIENTS {
++                        if matches_bytes(&path, len, hash).map_err(fs_error)? {
++                            previous = Some((len, hash, true));
++                            break;
++                        }
++                    }
++                }
++            }
++            let Some((len, hash, versioned)) = previous else {
+                 return Ok(conflict(
+-                    "multiple copies of the old Purrlix splash are installed",
++                    "a custom Purrlix mod or a reserved filename is already present",
+                 ));
++            };
++            if old.replace((path, len, hash, versioned)).is_some() {
++                return Ok(conflict("multiple previous Purrlix mods are installed"));
+             }
+-        } else if reserved || ids.purrlix {
+-            return Ok(conflict(
+-                "a custom Purrlix mod or a reserved filename is already present",
+-            ));
+         }
+     }
+ 
+@@ -286,23 +310,25 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+     };
+     // Keep the old bits in a non-loadable backup. If a prior attempt already
+     // wrote one, its full hash must match before it can be reused.
+-    let old_backup = if let Some(old) = &old {
+-        if !matches_bytes(old, old_len, old_hash).map_err(fs_error)? {
++    let old_backup = if let Some((old, len, hash, versioned)) = &old {
++        if !matches_bytes(old, *len, hash).map_err(fs_error)? {
+             return Err("the old splash changed during setup; it was left where it was".into());
+         }
+-        let backup = old.with_file_name(format!(
+-            "{}.purrlix-backup",
+-            old.file_name().unwrap().to_string_lossy()
+-        ));
++        let name = old.file_name().unwrap().to_string_lossy();
++        let backup = if *versioned {
++            old.with_file_name(format!("{name}.{}.purrlix-backup", &hash[..12]))
++        } else {
++            old.with_file_name(format!("{name}.purrlix-backup"))
++        };
+         match fs::hard_link(old, &backup) {
+             Ok(()) => {}
+             Err(e)
+                 if e.kind() == io::ErrorKind::AlreadyExists
+-                    && matches_bytes(&backup, old_len, old_hash).map_err(fs_error)? => {}
++                    && matches_bytes(&backup, *len, hash).map_err(fs_error)? => {}
+             Err(e) => return Err(fs_error(e)),
+         }
+-        if !matches_bytes(&backup, old_len, old_hash).map_err(fs_error)?
+-            || !matches_bytes(old, old_len, old_hash).map_err(fs_error)?
++        if !matches_bytes(&backup, *len, hash).map_err(fs_error)?
++            || !matches_bytes(old, *len, hash).map_err(fs_error)?
+         {
+             return Err("the old splash changed during setup; it was not removed".into());
+         }
+@@ -315,7 +341,7 @@ fn ensure_with(game_dir: &Path, jar: &[u8], old_len: u64, old_hash: &str) -> Res
+         if let Err(e) = fs::hard_link(&staged.0, &target) {
+             // The known splash is backed up even if a second process put another
+             // file at the original name and a no-overwrite rollback is refused.
+-            if let (Some(old), Some(backup)) = (&old, &old_backup) {
++            if let (Some((old, _, _, _)), Some(backup)) = (&old, &old_backup) {
+                 let _ = fs::hard_link(backup, old);
+             }
+             return Err(fs_error(e));
+@@ -477,6 +503,14 @@ mod tests {
+         assert_eq!(fs::read_dir(instance.0.join("mods")).unwrap().count(), 2);
+     }
+ 
++    #[test]
++    fn accepts_only_known_wardrobe_cape_values() {
++        assert_eq!(wardrobe_cape_arg(Some("PURRLIX_PINK")), Some("-Dpurrlix.wardrobe.cape=PURRLIX_PINK"));
++        assert_eq!(wardrobe_cape_arg(Some("OFF")), Some("-Dpurrlix.wardrobe.cape=OFF"));
++        assert_eq!(wardrobe_cape_arg(Some("OFF -Xmx8G")), None);
++        assert_eq!(wardrobe_cape_arg(None), None);
++    }
++
+     #[test]
+     fn disabled_purrlix_is_respected_even_if_renamed() {
+         let instance = Instance::new();
+diff --git a/src-tauri/src/engine/mod.rs b/src-tauri/src/engine/mod.rs
+index 7ac93a9..98b1547 100644
+--- a/src-tauri/src/engine/mod.rs
++++ b/src-tauri/src/engine/mod.rs
+@@ -25,6 +25,8 @@ pub struct Auth { pub token: String, pub uuid: String, pub xuid: String, pub ygg
+ #[serde(rename_all = "camelCase")]
+ pub struct AuthArgs {
+     pub kind: Option<String>,
++    /// Account wardrobe choice for the bundled client, never sent to an auth service.
++    pub purrlix_cape: Option<String>,
+     pub account_id: Option<String>,
+     pub uuid: Option<String>,
+     pub xuid: Option<String>,
