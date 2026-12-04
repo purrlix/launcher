@@ -1,0 +1,375 @@
+diff --git a/src/components/character/PurrlixFlatCosmetics.tsx b/src/components/character/PurrlixFlatCosmetics.tsx
+index 34f6083ff9d28d3cfca3d20202be8a8dea0c4e8b..2b165ce3f495bc0736a287431639e7f35d249c6c 100644
+--- a/src/components/character/PurrlixFlatCosmetics.tsx
++++ b/src/components/character/PurrlixFlatCosmetics.tsx
+@@ -1,10 +1,21 @@
+-import { LOCAL_WARDROBE, type LocalLook } from '../../lib/purrlixWardrobe'
++import { useEffect, useState } from 'react'
++import { loadWardrobeCape } from '../../lib/purrlixCosmeticModel'
++import { LOCAL_WARDROBE, localCapeFile, type LocalLook } from '../../lib/purrlixWardrobe'
+ import { WardrobeArt } from './PurrlixWardrobeArt'
+ 
+ export function PurrlixFlatCosmetics({ worn }: { worn: LocalLook }) {
+-  return LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot] === item.id).map((item) =>
++  const [cape, setCape] = useState<{ id: string; src: string }>()
++  useEffect(() => {
++    const id = worn.cape
++    if (!id || !localCapeFile(id)) return
++    let alive = true
++    void loadWardrobeCape(id).then((image) => { if (alive) setCape({ id, src: image.src }) }).catch(() => {})
++    return () => { alive = false }
++  }, [worn.cape])
++  const custom = cape && cape.id === worn.cape ? <img className="pw-flat-custom-cape" key={cape.id} src={cape.src} alt="" /> : null
++  return [custom, ...LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot] === item.id).map((item) =>
+     item.slot === 'cape'
+       ? <span className="pw-flat-cape" key={item.id} aria-hidden="true" />
+       : <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id} data-item-id={item.id} aria-hidden="true"><WardrobeArt slot={item.slot} color={item.tint} itemId={item.id} /></span>,
+-  )
++  )]
+ }
+diff --git a/src/components/character/PurrlixWardrobe.tsx b/src/components/character/PurrlixWardrobe.tsx
+index e4515ab0baae05cc8e54b6d116088c99c1e9e4f5..349e6afbb30aa6f35e42f6e9c6075152594b5460 100644
+--- a/src/components/character/PurrlixWardrobe.tsx
++++ b/src/components/character/PurrlixWardrobe.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef, useState } from 'react'
+-import { LOCAL_WARDROBE, PURRLIX_BACKPACK_ID, PURRLIX_CAPE_ID, PURRLIX_CROWN_ID, capeIdOf, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook, type LocalItem, type LocalLook } from '../../lib/purrlixWardrobe'
++import { LOCAL_WARDROBE, PURRLIX_CAPE_ID, capeIdOf, localCapeFile, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook, type LocalItem, type LocalLook } from '../../lib/purrlixWardrobe'
+ import { localLobbyModel, saveLobbySkin, selectedLocalLobbyLook, selectLobbyModel } from '../../lib/lobbySkin'
+ import { toPngBase64 } from '../../lib/localLook'
+ import { detectSlimFromUrl } from '../../lib/skinArms'
+@@ -13,6 +13,7 @@ import { PixelField } from '../lobby/PixelField'
+ import { SectionBar, type Section } from './Sections'
+ import { PurrlixWardrobeStage } from './PurrlixWardrobeStage'
+ import { WardrobeArt } from './PurrlixWardrobeArt'
++import { validLocalCapePng } from '../../lib/purrlixCosmeticModel'
+ import '../../styles/pixel/purrlix-wardrobe.css'
+ 
+ const tabs: Section[] = [
+@@ -26,7 +27,6 @@ const tabs: Section[] = [
+   { key: 'emote', name: 'Emotes', icon: 'ws-emote' },
+ ]
+ 
+-const gameItems = new Set([PURRLIX_CAPE_ID, PURRLIX_CROWN_ID, PURRLIX_BACKPACK_ID])
+ const localSkinUrl = (url: string) => url === '/purrlix-steve.png' || url === '/purrlix-alex.png' || /^data:image\/png;base64,/i.test(url)
+ 
+ export function PurrlixWardrobe({ on }: { on: boolean }) {
+@@ -46,6 +46,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+   const [skin, setSkin] = useState(() => selectedLocalLobbyLook(id))
+   const [outfits, setOutfits] = useState(() => loadOutfits(id))
+   const [library, setLibrary] = useState<TextureEntry[]>([])
++  const [capeLibrary, setCapeLibrary] = useState<TextureEntry[]>([])
+   const [status, setStatus] = useState('')
+   const [busy, setBusy] = useState(false)
+   const [activeOutfit, setActiveOutfit] = useState('')
+@@ -59,6 +60,13 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+     return () => { alive.current = false }
+   }, [native])
+ 
++  useEffect(() => {
++    if (!native || tab !== 'cape') return
++    let active = true
++    void listTextures('capes').then((entries) => { if (active) setCapeLibrary(entries) }).catch(() => {})
++    return () => { active = false }
++  }, [native, tab])
++
+   function chooseTab(key: string) {
+     setTab(key)
+     setPreview(null)
+@@ -108,6 +116,37 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+     finally { if (alive.current) setBusy(false) }
+   }
+ 
++  async function acceptCape(name: string, data: string) {
++    if (!validLocalCapePng(data))
++      throw new Error('Use a valid cape PNG (64×32, 22×17, 46×22 or an HD multiple) under 1.3 MB.')
++    const image = new Image()
++    image.src = data
++    await image.decode().catch(() => { throw new Error('Could not decode this cape PNG.') })
++    if (!native || !alive.current) return
++    const current = await listTextures('capes')
++    const existing = current.find((entry) => entry.data === data)
++    if (!existing && current.length >= 24) throw new Error('Your cape library already has 24 files. No file was replaced.')
++    const entries = existing ? current : await saveTexture('capes', name.replace(/\.png$/i, ''), data, false)
++    const saved = entries.find((entry) => entry.data === data)
++    if (!saved || !localCapeFile('local-cape:' + saved.file)) throw new Error('Could not save this cape on your device.')
++    if (!alive.current) return
++    setCapeLibrary(entries)
++    setPreview(null)
++    setFace('back')
++    keep({ ...worn, cape: 'local-cape:' + saved.file }, 'Cape saved and equipped in the launcher. It was not uploaded to Minecraft.')
++  }
++
++  async function pickCape() {
++    if (busy || !native) return
++    setBusy(true)
++    setStatus('')
++    try {
++      const picked = await pickTexture()
++      if (picked) await acceptCape(picked.name, picked.data)
++    } catch (e) { if (alive.current) setStatus(String(e)) }
++    finally { if (alive.current) setBusy(false) }
++  }
++
+   async function applySkin() {
+     if (!account || !native || busy) return
+     setBusy(true)
+@@ -129,7 +168,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+   }
+ 
+   useEffect(() => {
+-    const upload = () => { void pickPng() }
++    const upload = () => { if (tab === 'cape' && native) void pickCape(); else void pickPng() }
+     const remove = () => { setPreview(null); keep({}, 'All launcher accessories removed.'); setFace('front') }
+     window.addEventListener(SKINS_IMPORT_EVENT, upload)
+     window.addEventListener(SKINS_UPLOAD_EVENT, upload)
+@@ -139,7 +178,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+       window.removeEventListener(SKINS_UPLOAD_EVENT, upload)
+       window.removeEventListener(SKINS_TAKE_OFF_EVENT, remove)
+     }
+-  }, [id, busy, native])
++  }, [id, busy, native, tab, worn])
+ 
+   const canRemove = Object.keys(worn).length > 0 || !!preview
+   useEffect(() => {
+@@ -158,9 +197,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+     const already = worn[item.slot] === item.id
+     setPreview(null)
+     setFace(!already && (item.slot === 'cape' || item.slot === 'back') ? 'back' : 'front')
+-    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + (gameItems.has(item.id)
+-      ? ' equipped in your launcher and supported Purrlix Fabric worlds. Visible only to you.'
+-      : item.slot === 'emote' ? ' equipped for the launcher lobby.' : ' equipped on your launcher character.'))
++    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + (item.slot === 'emote' ? ' equipped for the launcher lobby.' : ' equipped on your launcher character.'))
+     if (!already && item.slot === 'emote') setEmoteRun((n) => n + 1)
+   }
+ 
+@@ -192,6 +229,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+ 
+   const shown = preview ? { ...worn, [preview.slot]: preview.id } : worn
+   const items = LOCAL_WARDROBE.filter((item) => item.slot === tab)
++  const readyCapes = capeLibrary.filter((entry) => localCapeFile('local-cape:' + entry.file) && validLocalCapePng(entry.data))
+   return (
+     <section className={'screen pw-screen' + (on ? ' on' : '')} id="s-skins">
+       <div className="pw-layout">
+@@ -210,10 +248,28 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+           <div className="pw-header">
+             <p className="pw-kicker">PURRLIX LOCKER</p>
+             <h2>Wardrobe</h2>
+-            <p>Every Purrlix item is free and bundled with the launcher. Equip items here to wear them in the lobby. Items marked Minecraft · Local also work on your own screen in supported Purrlix Fabric worlds.</p>
++            <p>Equip items here for the launcher lobby. Your Splash Fix client has its own Cosmetics menu in Minecraft (Right Shift).</p>
+           </div>
+           <SectionBar sections={tabs} active={tab} onPick={chooseTab} />
+           <div role="tabpanel" aria-label={tabs.find((x) => x.key === tab)?.name} className="pw-content">
++            {tab === 'cape' && <div className="pw-shelf">
++              <div className="pw-actions">
++                <button type="button" className="btn sm primary" disabled={busy || !native} onClick={() => { void pickCape() }}>Import cape PNG</button>
++              </div>
++              <p className="pw-muted">{native ? 'Custom capes stay on this device and appear in the launcher lobby. They are not applied to your Minecraft account or Splash Fix client.' : 'Open the desktop launcher to import a cape.'}</p>
++              {readyCapes.map((entry) => {
++                const cape = 'local-cape:' + entry.file
++                const selected = worn.cape === cape
++                return <div className="pw-row" key={entry.file}>
++                  <span className="pw-cape-entry"><img src={entry.data} alt="" />{entry.name}</span>
++                  <button type="button" className={'btn sm ' + (selected ? 'secondary' : 'primary')} onClick={() => {
++                    setPreview(null)
++                    setFace('back')
++                    keep({ ...worn, cape: selected ? undefined : cape }, selected ? 'Custom cape removed.' : 'Custom cape equipped in the launcher.')
++                  }}>{selected ? 'Remove' : 'Equip'}</button>
++                </div>
++              })}
++            </div>}
+             {items.length > 0 && <div className="pw-collection">
+               {items.map((selected) => (
+                 <article className="pw-item" key={selected.id} data-item-id={selected.id} aria-label={selected.name} data-equipped={worn[selected.slot] === selected.id}>
+@@ -223,12 +279,11 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+                   <div className="pw-item-copy">
+                     <div className="pw-item-tags">
+                       <span className="pw-kicker">FREE</span>
+-                      <span>{gameItems.has(selected.id) ? 'Minecraft · Local' : 'Launcher only'}</span>
++                      <span>Launcher only</span>
+                       {worn[selected.slot] === selected.id && <span className="pw-item-equipped">Equipped</span>}
+                     </div>
+                     <h3>{selected.name}</h3>
+                     <p>{selected.description}</p>
+-                    {selected.id === PURRLIX_BACKPACK_ID && <p className="pw-game-note">Hidden in Minecraft while a cape or chest armor is visible.</p>}
+                     <div className="pw-actions">
+                       <button type="button" className="btn sm secondary" onClick={() => tryOn(selected)}>{selected.slot === 'emote' ? 'Play emote' : 'Preview'}</button>
+                       <button type="button" className="btn sm primary" onClick={() => equip(selected)}>{worn[selected.slot] === selected.id ? 'Remove' : 'Equip'}</button>
+@@ -243,7 +298,7 @@ function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
+                 <button type="button" className="btn sm primary" onClick={saveLook}>Save current look</button>
+                 {outfits.length ? outfits.map((o) => (
+                   <div className="pw-row" key={o.id}>
+-                    <span>{o.name}{capeIdOf(o.cape) ? ' · Purrlix Pink' : ''}</span>
++                    <span>{o.name}{localCapeFile(o.cape) ? ' · Custom cape' : capeIdOf(o.cape) ? ' · Purrlix Pink' : ''}</span>
+                     <div className="pw-actions">
+                       <button type="button" className="btn sm secondary" aria-pressed={activeOutfit === o.id} onClick={() => wearLook(o)}>Equip look</button>
+                       <button type="button" className="btn sm secondary" onClick={() => rememberOutfit(removeOutfit(outfits, o.id))}>Delete saved look</button>
+diff --git a/src/components/character/PurrlixWardrobeStage.tsx b/src/components/character/PurrlixWardrobeStage.tsx
+index a61396068e7e510a035071605d1918d88b56be19..084047164d5b0558b739b1b9d8358b23d7d2eea7 100644
+--- a/src/components/character/PurrlixWardrobeStage.tsx
++++ b/src/components/character/PurrlixWardrobeStage.tsx
+@@ -3,7 +3,7 @@ import type { PointerEvent } from 'react'
+ import { FlatFigure } from './FlatFigure'
+ import { PurrlixFlatCosmetics } from './PurrlixFlatCosmetics'
+ import type { LocalLook } from '../../lib/purrlixWardrobe'
+-import { loadPurrlixPinkCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
++import { loadWardrobeCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
+ import { loadMine3d, type Mine3dModule } from '../../lib/mine3d'
+ import type { SkinViewEngine } from '../../vendor/mine3d'
+ 
+@@ -84,7 +84,7 @@ export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
+       return
+     }
+     let alive = true
+-    void loadPurrlixPinkCape().then((image) => {
++    void loadWardrobeCape(worn.cape).then((image) => {
+       if (alive) return view.setCape(image)
+     }).catch(() => { if (alive) view.clearCape() })
+     return () => { alive = false }
+diff --git a/src/components/lobby/LobbyCharacter.tsx b/src/components/lobby/LobbyCharacter.tsx
+index c7ddab90062baf4fe4dc3ef4ac0a0d4258a4d1c0..50bfe6964cf92b0fd782f01822175daa0bbe54db 100644
+--- a/src/components/lobby/LobbyCharacter.tsx
++++ b/src/components/lobby/LobbyCharacter.tsx
+@@ -37,7 +37,7 @@ import { Nametag, nametagSpot } from '../character/Nametag'
+ import { noteContextCreated, noteContextLost } from '../../lib/gpuLite'
+ import { webviewFailure } from '../../lib/webviewHealth'
+ import { Vector3 } from 'three'
+-import { loadPurrlixPinkCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
++import { loadWardrobeCape, mountLocalCosmetics } from '../../lib/purrlixCosmeticModel'
+ import { PURRLIX_CAPE_URL, type LocalLook } from '../../lib/purrlixWardrobe'
+ import { usePurrlixLocalLook } from '../../lib/usePurrlixLocalLook'
+ import { setScreen } from '../../state/ui'
+@@ -859,7 +859,7 @@ export function LobbyCharacter({
+         fit()
+         setDressedFor(outfitKey(look))
+       }
+-      if (look.cape) void loadPurrlixPinkCape().then((image) => alive ? engine.setCape(image) : undefined).then(ready).catch(() => {
++      if (look.localOutfit.cape) void loadWardrobeCape(look.localOutfit.cape).then((image) => alive ? engine.setCape(image) : undefined).then(ready).catch(() => {
+         if (!alive) return
+         engine.clearCape()
+         ready()
+diff --git a/src/lib/purrlixCosmeticModel.ts b/src/lib/purrlixCosmeticModel.ts
+index 0eb17d5811368503acb3886bd0b40d9bee6f9f26..75f76d1af905412f32656e28afc068b6d2185298 100644
+--- a/src/lib/purrlixCosmeticModel.ts
++++ b/src/lib/purrlixCosmeticModel.ts
+@@ -1,6 +1,7 @@
+ import { BoxGeometry, Group, Mesh, MeshLambertMaterial } from 'three'
+ import type { CosmeticAnchorName, SkinViewEngine } from '../vendor/mine3d'
+-import { PURRLIX_CAPE_URL, PURRLIX_EMBER_ID, PURRLIX_PRISM_ID, type LocalLook, type WardrobeSlot } from './purrlixWardrobe'
++import { listTextures } from '../ipc/commands'
++import { PURRLIX_CAPE_URL, localCapeFile, PURRLIX_EMBER_ID, PURRLIX_PRISM_ID, type LocalLook, type WardrobeSlot } from './purrlixWardrobe'
+ 
+ export function localCosmeticPieces(worn: LocalLook) {
+   const items: Array<{ group: Group; anchor: CosmeticAnchorName }> = []
+@@ -86,6 +87,32 @@ export function mountLocalCosmetics(view: SkinViewEngine, worn: LocalLook): () =
+   }
+ }
+ 
++/** Read the small PNG header before asking the browser to allocate the image. */
++export function validLocalCapePng(data: string): boolean {
++  if (!/^data:image\/png;base64,iVBORw0KGgo/i.test(data) || data.length > 1_800_000) return false
++  try {
++    const header = atob(data.slice(data.indexOf(',') + 1).slice(0, 32))
++    if (header.slice(12, 16) !== 'IHDR') return false
++    const u32 = (i: number) => (header.charCodeAt(i) * 0x1000000 + header.charCodeAt(i + 1) * 0x10000 +
++      header.charCodeAt(i + 2) * 0x100 + header.charCodeAt(i + 3))
++    const w = u32(16), h = u32(20)
++    return w > 0 && w <= 1024 && h > 0 && h <= 512 &&
++      ((w % 64 === 0 && h === w / 2) || (w % 22 === 0 && w * 17 === h * 22)
++        || (w % 46 === 0 && w * 11 === h * 23))
++  } catch { return false }
++}
++
++export async function loadWardrobeCape(id: string): Promise<HTMLImageElement> {
++  const file = localCapeFile(id)
++  if (!file) return loadPurrlixPinkCape()
++  const found = (await listTextures('capes')).find((entry) => entry.file === file)
++  if (!found || !validLocalCapePng(found.data)) throw new Error('That cape is no longer available on this device.')
++  const image = new Image()
++  image.src = found.data
++  await image.decode()
++  return image
++}
++
+ let pinkCape: Promise<HTMLImageElement> | undefined
+ 
+ /** Decode before attaching so a removed cape cannot reappear after a late image load. */
+diff --git a/src/lib/purrlixWardrobe.test.ts b/src/lib/purrlixWardrobe.test.ts
+index 7b6891601b4b65612dcda061f359ffd152a15d92..aa935305c2aaa3db2c5c76cd5e110aa0c7e2d37d 100644
+--- a/src/lib/purrlixWardrobe.test.ts
++++ b/src/lib/purrlixWardrobe.test.ts
+@@ -10,6 +10,13 @@ const memoryStore = () => {
+ }
+ 
+ describe('built-in Purrlix wardrobe', () => {
++  test('keeps custom capes local and rejects a path', () => {
++    const cape = 'local-cape:Blue-0011aaaa.png'
++    expect(parseLocalLook({ cape }).cape).toBe(cape)
++    expect(parseLocalLook({ cape: 'local-cape:../secret.png' }).cape).toBeUndefined()
++    const store = { getItem: () => JSON.stringify({ cape }) }
++    expect(launchCapePreference('one', store)).toBeUndefined()
++  })
+   test('keeps one recognized item per slot and migrates the old cape without exposing its name', () => {
+     const original = { cape: 'millida', pet: PURRLIX_EMBER_ID, body: PURRLIX_PRISM_ID, head: PURRLIX_EMBER_ID, stranger: 'store-item' }
+     expect(parseLocalLook(original)).toEqual({ cape: PURRLIX_CAPE_ID, pet: PURRLIX_EMBER_ID, body: PURRLIX_PRISM_ID })
+diff --git a/src/lib/purrlixWardrobe.ts b/src/lib/purrlixWardrobe.ts
+index 747e71168a5b8b44a0716b3000ea07b5733388c3..3fa8e80bdb402e52de8e061db9a1d214234a698d 100644
+--- a/src/lib/purrlixWardrobe.ts
++++ b/src/lib/purrlixWardrobe.ts
+@@ -32,15 +32,22 @@ type ReadStore = Pick<Storage, 'getItem'>
+ type WriteStore = Pick<Storage, 'setItem'> & Partial<ReadStore>
+ export type LaunchCape = 'PURRLIX_PINK' | 'OFF'
+ 
++export function localCapeFile(value: unknown): string | undefined {
++  if (typeof value !== 'string' || !/^local-cape:[\p{L}\p{N}_-]{1,64}\.png$/u.test(value)) return undefined
++  return value.slice('local-cape:'.length)
++}
++
+ export function capeIdOf(value: unknown): string | undefined {
+   if (value === PURRLIX_CAPE_ID || value === 'millida' || value === 'design:millida' || value === '/capes/millida.png') return PURRLIX_CAPE_ID
+-  return undefined
++  return localCapeFile(value) && typeof value === 'string' ? value : undefined
+ }
+ 
+ export function parseLocalLook(raw: unknown): LocalLook {
+   if (!raw || typeof raw !== 'object') return {}
+   const input = raw as Record<string, unknown>
+   const out: LocalLook = {}
++  const custom = localCapeFile(input.cape)
++  if (custom) out.cape = "local-cape:" + custom
+   for (const item of LOCAL_WARDROBE) {
+     const rawValue = input[item.slot]
+     const value = item.slot === 'cape' ? capeIdOf(rawValue) : rawValue
+@@ -62,7 +69,7 @@ function rawSlot(raw: string | null | undefined, slot: WardrobeSlot): unknown {
+ export function launchCapePreference(accountId: string, store?: ReadStore): LaunchCape | undefined {
+   try {
+     const cape = rawSlot((store ?? localStorage).getItem(key(accountId)), 'cape')
+-    if (capeIdOf(cape)) return 'PURRLIX_PINK'
++    if (capeIdOf(cape) === PURRLIX_CAPE_ID) return 'PURRLIX_PINK'
+     if (cape === 'off') return 'OFF'
+   } catch {}
+   return undefined
+@@ -93,7 +100,7 @@ export function writeLocalLook(accountId: string, look: LocalLook, store?: Write
+     const oldBack = rawSlot(old, 'back')
+     const next = parseLocalLook(look)
+     // Preserve explicit unenquip choices, but leave untouched in-game options alone.
+-    if (!next.cape && (oldCape === 'off' || capeIdOf(oldCape))) next.cape = 'off'
++    if (!next.cape && (oldCape === 'off' || capeIdOf(oldCape) === PURRLIX_CAPE_ID)) next.cape = 'off'
+     if (!next.head && (oldHead === 'off' || oldHead === PURRLIX_CROWN_ID)) next.head = 'off'
+     if (!next.back && (oldBack === 'off' || oldBack === PURRLIX_BACKPACK_ID)) next.back = 'off'
+     target.setItem(storageKey, JSON.stringify(next))
+diff --git a/src/styles/pixel/purrlix-wardrobe.css b/src/styles/pixel/purrlix-wardrobe.css
+index a263065e1387ec91d93818616c305c0d0fd99a58..8f4839f119546f39cfd49d3d3d6b2daa1e49717e 100644
+--- a/src/styles/pixel/purrlix-wardrobe.css
++++ b/src/styles/pixel/purrlix-wardrobe.css
+@@ -21,6 +21,10 @@
+ .pw-flat-pet { top: 31%; right: -31%; width: 30%; }
+ .pw-flat-cape { position: absolute; left: 20%; top: 27%; width: 59%; height: 59%; background: #aa428b url('/capes/purrlix-pink.png') 22.222% 6.25% / 640% 200%; border: 1px solid #f38bda; transform: rotate(-10deg); image-rendering: pixelated; }
+ .pw-stage-image[data-facing='back'] .pw-flat-cape { z-index: 2; }
++.pw-flat-custom-cape { position: absolute; left: 20%; top: 27%; width: 59%; height: 59%; object-fit: contain; image-rendering: pixelated; }
++.pw-stage-image[data-facing='back'] .pw-flat-custom-cape { z-index: 2; }
++.pw-cape-entry { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
++.pw-cape-entry img { flex: none; width: 42px; height: 34px; object-fit: contain; image-rendering: pixelated; }
+ .pw-flat-emote { animation: pw-salute .65s ease-in-out 3; }
+ @keyframes pw-salute { 45% { transform: translateY(-8px) rotate(-5deg); } }
+ .pw-worn { display: flex; min-width: 0; flex-wrap: wrap; gap: 4px; }

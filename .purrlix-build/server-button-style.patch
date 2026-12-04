@@ -1,0 +1,133 @@
+diff --git a/src/components/lobby/PurrlixPublicServers.tsx b/src/components/lobby/PurrlixPublicServers.tsx
+index d6a3eac439ad57f34b1d55ed57232494c6a05aaf..81ffb5847d2722c11f53d59c7113f8f1987a5cd2 100644
+--- a/src/components/lobby/PurrlixPublicServers.tsx
++++ b/src/components/lobby/PurrlixPublicServers.tsx
+@@ -241,7 +241,7 @@ export function PurrlixPublicServers() {
+                   {live?.icon && <img key={live.icon} src={live.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} />}
+                 </span>
+                 <span className="purrlix-server-badge">{saved ? 'Saved' : 'Featured'}</span>
+-                <button type="button" className="purrlix-server-favorite" aria-label={'Favorite ' + server.name}
++                <button type="button" className={'btn sm purrlix-server-favorite ' + (favorite ? 'primary' : 'secondary')} aria-label={'Favorite ' + server.name}
+                   title={favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={favorite}
+                   onClick={() => flipFavorite(server)}>{favorite ? '★' : '☆'}</button>
+               </div>
+diff --git a/src/styles/pixel/purrlix-public-servers.css b/src/styles/pixel/purrlix-public-servers.css
+index 1d0f57c03862e88fb651c2d1e5b3a07031f7e454..ca0ca29147b38ff9fbabae3780c9165a3cf2698b 100644
+--- a/src/styles/pixel/purrlix-public-servers.css
++++ b/src/styles/pixel/purrlix-public-servers.css
+@@ -20,9 +20,9 @@
+   gap: 15px;
+   padding: clamp(15px, 3vw, 27px);
+   overflow: hidden;
+-  border: 1px solid #795aa5;
+-  background: linear-gradient(115deg,#302142 18%,#4a3169 69%,#5a3880);
+-  box-shadow: inset 0 1px #b48ed458, 0 5px 0 #100a1c;
++  clip-path: var(--px-10);
++  background: linear-gradient(115deg, #302142 18%, #4a3169 69%, #5a3880);
++  box-shadow: inset 0 -6px 0 #100a1c;
+ }
+ .purrlix-servers-hero-copy { display: grid; gap: 5px; min-width: 0; }
+ .purrlix-servers-hero-copy p {
+@@ -65,13 +65,15 @@
+   gap: 7px;
+   min-inline-size: min(100%, 235px);
+   padding: 6px 9px;
+-  border: 1px solid #625078;
++  border: 0;
++  clip-path: var(--px-5);
++  box-shadow: var(--px-well);
+   background-color: #21172d;
+   color: #decbf4;
+ }
+ .purrlix-server-search input { inline-size: 100%; max-inline-size: 220px; outline: 0; border: 0; color: #fdf7ff; background: transparent; }
+ .purrlix-server-search input::placeholder { color: #cfbddf; }
+-.purrlix-server-search:focus-within { outline: 2px solid #d7baff; outline-offset: 1px; }
++.purrlix-server-search:focus-within { outline: 2px solid #d7baff; outline-offset: -3px; }
+ .purrlix-server-search svg { flex: none; inline-size: 14px; block-size: 14px; }
+ .purrlix-server-notice { min-block-size: 20px; margin: 9px 0; color: #ddd0ed; font-size: 12px; overflow-wrap: anywhere; }
+ .purrlix-server-grid {
+@@ -85,10 +87,27 @@
+ .purrlix-server-card {
+   --server-high: #ad733e;
+   --server-low: #533644;
++  position: relative;
++  isolation: isolate;
+   min-inline-size: 0;
+-  border: 1px solid #6f5987;
+-  background: #2a2037;
+-  box-shadow: 0 4px 0 #120c1c;
++  display: grid;
++  grid-template-rows: auto 1fr;
++  clip-path: var(--px-10);
++  background: linear-gradient(#352747, #241a31);
++  box-shadow: inset 0 -6px 0 #120c1c;
++}
++.purrlix-servers-hero::after,
++.purrlix-server-card::after {
++  content: '';
++  position: absolute;
++  z-index: 2;
++  inset: 0;
++  pointer-events: none;
++  clip-path: var(--px-ring-10);
++  background: linear-gradient(#dbc1fc90, #a57ec040 54%, #171023a6);
++}
++.purrlix-server-card:focus-within::after {
++  background: linear-gradient(#e9d7ff, #bd8af769);
+ }
+ .purrlix-server-card[data-tone=rose] { --server-high: #a44871; --server-low: #4e3158; }
+ .purrlix-server-card[data-tone=custom] { --server-high: #5b589b; --server-low: #3e3158; }
+@@ -113,37 +132,38 @@
+   overflow: hidden;
+   color: #fff4e9;
+   background: #272037;
+-  border: 1px solid #e0bded86;
+-  box-shadow: 3px 3px #1b11285e;
++  clip-path: var(--px-5);
++  box-shadow: var(--px-plate);
+   font-size: 23px;
+   line-height: 1;
+ }
+ .purrlix-server-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+ .purrlix-server-icon img[hidden] { display: none; }
+ .purrlix-server-badge { color: #fff; font-size: 10px; font-weight: 800; background: #291d34; border: 1px solid #e1c4ea63; padding: 4px 7px; }
+-.purrlix-server-favorite {
++.purrlix-server-favorite.btn.sm {
+   position: absolute;
+-  inset: 9px 9px auto auto;
+-  width: 35px;
+-  height: 35px;
++  inset: 11px 11px auto auto;
++  min-inline-size: 36px;
++  inline-size: 36px;
++  min-block-size: 36px;
++  padding: 0;
+   display: grid;
+   place-items: center;
+-  color: #fff0f7;
+-  background: #281d36;
+-  border: 1px solid #d1aff0a0;
+-  font-size: 23px;
++  font-size: 20px;
+   line-height: 1;
+-  cursor: pointer;
+ }
+-.purrlix-server-favorite[aria-pressed=true] { color: #ffde8f; border-color: #ffe2a3; }
+-.purrlix-server-favorite:focus-visible { outline: 2px solid #fdf1ff; outline-offset: 2px; }
+-.purrlix-server-card-content { display: grid; gap: 10px; padding: 12px; min-width: 0; }
++.purrlix-server-favorite:focus-visible { outline: 2px solid #fdf1ff; outline-offset: -4px; }
++.purrlix-server-card-content { display: grid; grid-template-rows: auto auto auto 1fr; gap: 10px; padding: 14px 13px 17px; min-width: 0; }
++.purrlix-server-card-actions { align-self: end; }
++.purrlix-server-card-actions .btn { min-block-size: 34px; }
+ .purrlix-server-card-content h2 { margin: 0; font-size: 20px; line-height: 1.14; overflow-wrap: anywhere; }
+ .purrlix-server-address { display: grid; gap: 3px; color: #dacee8; font-size: 10px; font-weight: 750; letter-spacing: .08em; }
+ .purrlix-server-address code {
+   display: block;
+   padding: 6px 8px;
+-  border: 1px solid #4b3c60;
++  border: 0;
++  clip-path: var(--px-5);
++  box-shadow: var(--px-well);
+   background: #21182c;
+   font-size: 13px;
+   font-weight: 500;

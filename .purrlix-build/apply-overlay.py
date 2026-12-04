@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -111,3 +111,15 @@ if hashlib.sha256(perf.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != '45e
     raise SystemExit('Unexpected Fabric auto-mod and login patch checksum')
 subprocess.run(['git','apply','--ignore-space-change','--check',str(perf)],cwd=root,check=True)
 subprocess.run(['git','apply','--ignore-space-change',str(perf)],cwd=root,check=True)
+
+servers = here / 'server-button-style.patch'
+if hashlib.sha256(servers.read_bytes().replace(b'\r\n',b'\n')).hexdigest() != '45375798bd70780ef05e7529fcf99d0589ae1e9e00ab3cc34a41ed214c8a211f':
+    raise SystemExit('Unexpected Servers card style patch checksum')
+subprocess.run(['git','apply','--ignore-space-change','--check',str(servers)],cwd=root,check=True)
+subprocess.run(['git','apply','--ignore-space-change',str(servers)],cwd=root,check=True)
+
+capes = here / 'local-cape-upload.patch'
+if hashlib.sha256(capes.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != '1803d6994808d356592763333b38ff4e035644c9757f905e6abdf9fe2c6a5d2d':
+    raise SystemExit('Unexpected local cape import patch checksum')
+subprocess.run(['git','apply','--ignore-space-change','--check',str(capes)],cwd=root,check=True)
+subprocess.run(['git','apply','--ignore-space-change',str(capes)],cwd=root,check=True)
