@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -123,3 +123,15 @@ if hashlib.sha256(capes.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != '18
     raise SystemExit('Unexpected local cape import patch checksum')
 subprocess.run(['git','apply','--ignore-space-change','--check',str(capes)],cwd=root,check=True)
 subprocess.run(['git','apply','--ignore-space-change',str(capes)],cwd=root,check=True)
+
+# Rebrand only launcher-produced pack metadata, leaving third-party mods intact.
+pack_export = root / 'src-tauri/src/engine/profiles/export.rs'
+pack_bytes = pack_export.read_bytes()
+eol = b'\r\n' if b'\r\n' in pack_bytes else b'\n'
+pack_source = pack_bytes.decode('utf-8').replace('\r\n', '\n')
+edits = json.loads("[[\"/// `millida.json` beside the index: other launchers ignore an unknown root file.\",\"/// `purrlix.json` beside the index: other launchers ignore an unknown root file.\"],[\"pub const AUTHOR_META_FILE: &str = \\\"millida.json\\\";\",\"pub const AUTHOR_META_FILE: &str = \\\"purrlix.json\\\";\\nconst LEGACY_AUTHOR_META_FILE: &str = \\\"millida.json\\\";\"],[\"/// Reads `millida.json` from an unpacked archive; a missing or broken file means no wishes.\\npub(crate) fn read_author_meta(root: &Path) -> AuthorMeta {\\n    std::fs::read(root.join(AUTHOR_META_FILE))\\n        .ok()\\n        .and_then(|b| serde_json::from_slice::<AuthorMeta>(&b).ok())\\n        .unwrap_or_default()\\n        .checked()\\n}\",\"/// Read the branded filename first, falling back to older modpacks when needed.\\npub(crate) fn read_author_meta(root: &Path) -> AuthorMeta {\\n    read_author_meta_with(|name| std::fs::read(root.join(name)).ok())\\n}\\n\\nfn read_author_meta_with(mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> AuthorMeta {\\n    [AUTHOR_META_FILE, LEGACY_AUTHOR_META_FILE].into_iter()\\n        .find_map(|name| read(name).and_then(|b| serde_json::from_slice::<AuthorMeta>(&b).ok()))\\n        .unwrap_or_default()\\n        .checked()\\n}\"],[\"    /// (what an archive's millida.json says) -> what the launcher accepts.\",\"    #[test]\\n    fn new_metadata_name_wins_and_old_modpacks_still_import() {\\n        let parse = |modern: Option<&str>, legacy: Option<&str>| read_author_meta_with(|name| {\\n            if name == \\\"purrlix.json\\\" { modern } else { legacy }.map(|s| s.as_bytes().to_vec())\\n        });\\n        assert_eq!(AUTHOR_META_FILE, \\\"purrlix.json\\\");\\n        let old = r#\\\"{\\\"ramMb\\\":4096,\\\"lockContent\\\":true}\\\"#;\\n        let new = r#\\\"{\\\"ramMb\\\":3072,\\\"javaMajor\\\":21}\\\"#;\\n        assert_eq!(parse(None, Some(old)).ram_mb, 4096);\\n        assert!(parse(Some(\\\"bad data\\\"), Some(old)).lock_content);\\n        assert_eq!(parse(Some(new), Some(old)).java_major, Some(21));\\n        assert_eq!(parse(Some(new), Some(old)).ram_mb, 3072);\\n        assert_eq!(parse(None, None), AuthorMeta::default());\\n    }\\n\\n    /// (what an archive's author metadata says) -> what the launcher accepts.\"]]")
+for before, after in edits:
+    if pack_source.count(before) != 1:
+        raise SystemExit('Unexpected Purrlix modpack metadata source')
+    pack_source = pack_source.replace(before, after)
+pack_export.write_bytes(pack_source.encode('utf-8').replace(b'\n', eol))

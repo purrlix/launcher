@@ -1,4 +1,4 @@
-name: Purrlix Windows Server Cards and Local Capes
+name: Purrlix Windows Complete Desktop Update
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: purrlix-desktop-servers-capes-${{ github.ref }}
+  group: purrlix-desktop-packnames-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-Servers-Capes-Test
+            artifact: Purrlix-Launcher-Windows-x64-Desktop-Update-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -94,6 +94,11 @@ jobs:
         shell: bash
         working-directory: src-tauri
         run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked private_client_setup_tests
+
+      - name: Test modpack export metadata migration
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked export_name_tests
 
       - name: Test Purrlix Discord activity
         shell: bash
