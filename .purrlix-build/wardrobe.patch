@@ -1,0 +1,848 @@
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1239,7 +1239,7 @@
+           </Suspense>
+         )}
+         {/* 3D-персонаж лобби переживает уход с главной: возврат без пересборки сцены. */}
+-        <LobbyKeeper />
++        <LobbyKeeper purrlix={!CLOUD_SERVICES} />
+         {CLOUD_SERVICES && <MilliDock />}
+         <ImportModal localOnly={!CLOUD_SERVICES} />
+         <MoveBuildsModal />
+diff --git a/src/components/hosts.tsx b/src/components/hosts.tsx
+--- a/src/components/hosts.tsx
++++ b/src/components/hosts.tsx
+@@ -86,7 +86,7 @@
+ export const Tour = lateMount(() => import('./Tour').then((m) => ({ default: m.Tour })), 1200)
+ export const CommandPalette = lateMount(() => import('./CommandPalette').then((m) => ({ default: m.CommandPalette })), 1200)
+ // 3D-персонаж лобби переживает уход с главной (components/lobby/LobbyKeeper); чанк — с первым заходом в лобби.
+-export const LobbyKeeper = lazyHost(
++export const LobbyKeeper = lazyHostWith<{ purrlix?: boolean }>(
+   () => import('./lobby/LobbyKeeper').then((m) => ({ default: m.LobbyKeeper })),
+   () => useUi((s) => s.screen === 'play'),
+ )
+diff --git a/src/components/lobby/LobbyKeeper.tsx b/src/components/lobby/LobbyKeeper.tsx
+--- a/src/components/lobby/LobbyKeeper.tsx
++++ b/src/components/lobby/LobbyKeeper.tsx
+@@ -22,7 +22,7 @@
+  * неподвижно секунд 5, если ещё на экран какой-нибудь зайти»): к возврату она готова. Снятую сцену
+  * в фоне заново не собираем — только по возврату в лобби.
+  */
+-export function LobbyKeeper() {
++export function LobbyKeeper({ purrlix = false }: { purrlix?: boolean }) {
+   const lobbyMounted = useSyncExternalStore(subscribe, inLobby, () => false)
+   const logged = useUi((s) => s.logged)
+   const here = lobbyMounted && logged
+@@ -74,7 +74,7 @@
+   return createPortal(
+     <Guard key={attempt} what="Персонаж лобби" silent onError={crashed}>
+       <Suspense fallback={null}>
+-        <LobbyCharacter on={here} onShown={markShown} onHidden={markHidden} />
++        <LobbyCharacter on={here} purrlixLobby={purrlix} onShown={markShown} onHidden={markHidden} />
+       </Suspense>
+     </Guard>,
+     hostEl(),
+diff --git a/src/components/lobby/LobbyCharacter.tsx b/src/components/lobby/LobbyCharacter.tsx
+--- a/src/components/lobby/LobbyCharacter.tsx
++++ b/src/components/lobby/LobbyCharacter.tsx
+@@ -315,6 +315,7 @@
+   on,
+   dress,
+   shop,
++  purrlixLobby = false,
+   onDressed,
+   onShown,
+   onHidden,
+@@ -326,6 +327,7 @@
+    */
+   dress?: { code: string }[]
+   shop?: boolean
++  purrlixLobby?: boolean
+   /** Витрина: сколько вещей из `dress` встало на фигуру (0 — 3D не вышло, покажи превью). */
+   onDressed?: (n: number) => void
+   /** Лобби: фигура одета и показана — снимок-заглушка (LobbyFigure) можно убирать. */
+@@ -992,6 +994,30 @@
+         clearTimeout(wait)
+       }
+     }
++    // Purrlix Home keeps a calm idle pose and occasionally plays a short
++    // built-in wave. Catalog emotes remain available in the wardrobe preview.
++    if (purrlixLobby) {
++      let timer: ReturnType<typeof setTimeout>
++      const wave = () => {
++        const e = viewerRef.current
++        if (!e) return
++        busyRef.current = true
++        e.setAnimation(m3d.createSkinAnimation('wave'))
++        if (stageRef.current) stageRef.current.dataset.lobbyEmote = 'wave'
++        timer = setTimeout(() => {
++          busyRef.current = false
++          if (stageRef.current) delete stageRef.current.dataset.lobbyEmote
++          rest()
++          timer = setTimeout(wave, 24_000)
++        }, 3770)
++      }
++      timer = setTimeout(wave, 9500)
++      return () => {
++        clearTimeout(timer)
++        busyRef.current = false
++        if (stageRef.current) delete stageRef.current.dataset.lobbyEmote
++      }
++    }
+     // Персонаж перестаёт танцевать по выбору в «Настройки → Вид»: остаётся
+     // спокойная стойка без периодических эмоций (владелец 25.09.2026).
+     if (!charAnim) return
+@@ -1088,7 +1114,7 @@
+       dropProps()
+       setMaskShow(null)
+     }
+-  }, [m3d, ready, awake, emoting, look, charAnim])
++  }, [m3d, ready, awake, emoting, look, charAnim, purrlixLobby])
+ 
+   useEffect(() => {
+     if (!ready) return
+diff --git a/src/screens/Play.tsx b/src/screens/Play.tsx
+--- a/src/screens/Play.tsx
++++ b/src/screens/Play.tsx
+@@ -284,7 +284,7 @@
+       </div>
+       <LobbyFigure />
+       {!localOnly && <PartyBar on={on} />}
+-      <EmoteBubble />
++      {!localOnly && <EmoteBubble />}
+       {/* Баннер справа виден всем, и новичкам тоже: реклама на самом видном месте (владелец 11.10.2026). */}
+       {!localOnly && (social ? <PartyPanel on={on} mode={mode} modeTitle={modeTitle} /> : <Recommend on={on} />)}
+       {localOnly && on && serversOpen && <PurrlixPublicServers />}
+@@ -304,9 +304,17 @@
+             {greetingVisible && <div className="purrlix-home-greeting">
+               <p>YOUR MINECRAFT LOBBY</p>
+               <h1>Welcome back{playerName ? ', ' + playerName : ''}!</h1>
+-              <span>Pick a build or make it your own.</span>
++              <span>Your builds, mods and worlds in one place.</span>
+             </div>}
+-            <button className="btn md secondary purrlix-lobby-builds" type="button" onClick={() => setScreen('builds')}>My builds</button>
++            <aside className="purrlix-home-guide" aria-label="Quick tips">
++              <div className="purrlix-home-guide-title"><Icon id="i-star" /> Quick tips</div>
++              <div className="purrlix-home-guide-item">
++                <Icon id="i-blocks" /><span><b>Make it yours</b><small>Use Mods to add content that matches your build.</small></span>
++              </div>
++              <div className="purrlix-home-guide-item">
++                <Icon id="i-eye" /><span><b>Purrlix HUD</b><small>In Purrlix Client, press Right Shift in a world.</small></span>
++              </div>
++            </aside>
+           </>}
+         </nav>
+       </div>
+diff --git a/src/styles/pixel/lobby.css b/src/styles/pixel/lobby.css
+--- a/src/styles/pixel/lobby.css
++++ b/src/styles/pixel/lobby.css
+@@ -868,11 +868,34 @@
+ 
+ .purrlix-local-lobby .hero-live { background:#352464; }
+ .purrlix-local-lobby .hero-live::after { content:""; position:absolute; inset:0; pointer-events:none; background:radial-gradient(ellipse at 50% 45%,#a37efa45,transparent 63%); }
+-.purrlix-lobby-builds { width:100%; }
+ 
+ .purrlix-home-greeting { max-width:min(43vw,420px); color:#fff; text-shadow:0 2px 6px #10092699; }
+ .purrlix-home-greeting p { color:#daceff; font-size:12px; font-weight:800; letter-spacing:.14em; margin:0 0 5px; }
+ .purrlix-home-greeting h1 { color:#fff; font-size:clamp(22px,3vw,40px); line-height:1.08; font-weight:900; margin:0 0 8px; overflow-wrap:anywhere; }
+ .purrlix-home-greeting span { color:#eee6ff; font-size:15px; }
+-.purrlix-local-lobby .purrlix-lobby-builds { width:max-content; align-self:flex-start; }
+ @media(max-width:500px) { .purrlix-home-greeting span { display:none; } }
++
++.purrlix-home-guide {
++  box-sizing: border-box;
++  width: min(260px,31vw);
++  padding: 14px;
++  background: linear-gradient(155deg, #271944ef, #160f2be8);
++  border: 1px solid #ae81f970;
++  border-radius: 8px;
++  box-shadow: 0 8px 24px #1008224d;
++  color: #f3edff;
++  display: grid;
++  gap: 12px;
++}
++.purrlix-home-guide-title,
++.purrlix-home-guide-item { display: flex; gap: 9px; align-items: flex-start; }
++.purrlix-home-guide-title { align-items: center; font-size: 14px; font-weight: 800; }
++.purrlix-home-guide svg { width: 17px; height: 17px; color: #c69aff; flex: none; }
++.purrlix-home-guide-item b,
++.purrlix-home-guide-item small { display: block; line-height: 1.35; }
++.purrlix-home-guide-item b { font-size: 13px; }
++.purrlix-home-guide-item small { color: #d4c4ec; font-size: 12px; margin-top: 2px; }
++@media (max-width: 640px) {
++  .purrlix-home-guide { padding: 9px; gap: 8px; }
++  .purrlix-home-guide-item small { display: none; }
++}
+diff --git a/src/screens/Skins.tsx b/src/screens/Skins.tsx
+--- a/src/screens/Skins.tsx
++++ b/src/screens/Skins.tsx
+@@ -1,3 +1,5 @@
++import { PurrlixWardrobe } from '../components/character/PurrlixWardrobe'
++import { PURRLIX_CAPE_URL } from '../lib/purrlixWardrobe'
+ import { localLobbyModel, saveLobbySkin, selectedLocalLobbyLook, selectLobbyModel } from '../lib/lobbySkin'
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+ import type { CSSProperties } from 'react'
+@@ -479,8 +481,6 @@
+ 
+ const MILLIDA_SKINS_URL = 'https://purrlix-services.invalid/skins'
+ 
+-const MILLIDA_CAPE = '/capes/millida.png'
+-
+ 
+ // Kept as files on disk: localStorage hit the webview quota and lost entries silently.
+ type MySkin = TextureEntry
+@@ -770,6 +770,10 @@
+ }
+ 
+ export function Skins({ on, localOnly = false }: { on: boolean; localOnly?: boolean }) {
++  return localOnly ? <PurrlixWardrobe on={on} /> : <ServiceSkins on={on} />
++}
++
++function ServiceSkins({ on, localOnly = false }: { on: boolean; localOnly?: boolean }) {
+   const t = useT()
+   const canvasRef = useRef<HTMLCanvasElement>(null)
+   const stageRef = useRef<HTMLDivElement>(null)
+@@ -1781,7 +1785,7 @@
+           onAccount: true,
+         }))
+       const design: CapeOption[] = [
+-        { id: 'millida', catalogId: 'design:millida', name: 'Millida', url: MILLIDA_CAPE, sub: t('Плащ лаунчера') },
++        { id: 'millida', name: 'Purrlix Pink', url: PURRLIX_CAPE_URL, sub: t('Плащ лаунчера') },
+       ]
+       // Повторы между каталогом Millida, гардеробом аккаунта и списком Mojang
+       // схлопывает dedupeCapes: у него один набор правил на все источники.
+diff --git a/src/components/character/PurrlixWardrobe.tsx b/src/components/character/PurrlixWardrobe.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/character/PurrlixWardrobe.tsx
+@@ -0,0 +1,283 @@
++import { useEffect, useRef, useState } from 'react'
++import { LOCAL_WARDROBE, PURRLIX_CAPE_ID, capeIdOf, parseLocalLook, readLocalLook, toggleLocalItem, writeLocalLook, type LocalItem, type LocalLook } from '../../lib/purrlixWardrobe'
++import { localLobbyModel, saveLobbySkin, selectedLocalLobbyLook, selectLobbyModel } from '../../lib/lobbySkin'
++import { toPngBase64 } from '../../lib/localLook'
++import { detectSlimFromUrl } from '../../lib/skinArms'
++import { useAccounts, type Account } from '../../state/accounts'
++import { ensureMsAuth } from '../../state/msLogin'
++import { SKINS_IMPORT_EVENT, SKINS_TAKE_OFF_EVENT, SKINS_UPLOAD_EVENT, useTopBar } from '../../state/topbar'
++import { addOutfit, loadOutfits, removeOutfit, saveOutfits, type Outfit } from '../../state/outfits'
++import { listTextures, msUploadSkin, pickTexture, saveTexture, setLocalSkin, type TextureEntry } from '../../ipc/commands'
++import { hasTauri } from '../../ipc/tauri'
++import { PixelField } from '../lobby/PixelField'
++import { SectionBar, type Section } from './Sections'
++import { PurrlixWardrobeStage } from './PurrlixWardrobeStage'
++import { WardrobeArt } from './PurrlixWardrobeArt'
++import '../../styles/pixel/purrlix-wardrobe.css'
++
++const tabs: Section[] = [
++  { key: 'looks', name: 'Looks', icon: 'ws-looks' },
++  { key: 'skin', name: 'Skins', icon: 'ws-skin' },
++  { key: 'cape', name: 'Capes', icon: 'ws-cape' },
++  { key: 'head', name: 'Head', icon: 'ws-head' },
++  { key: 'body', name: 'Body', icon: 'ws-body' },
++  { key: 'back', name: 'Back', icon: 'ws-back' },
++  { key: 'pet', name: 'Pets', icon: 'ws-pet' },
++  { key: 'emote', name: 'Emotes', icon: 'ws-emote' },
++]
++
++const localSkinUrl = (url: string) => url === '/purrlix-steve.png' || url === '/purrlix-alex.png' || /^data:image\/png;base64,/i.test(url)
++
++export function PurrlixWardrobe({ on }: { on: boolean }) {
++  const list = useAccounts((state) => state.list)
++  const active = useAccounts((state) => state.active)
++  const account = list.find((a) => a.id === active) ?? list[0]
++  return <AccountWardrobe key={account?.id ?? ''} account={account} on={on} />
++}
++
++function AccountWardrobe({ account, on }: { account?: Account; on: boolean }) {
++  const id = account?.id ?? ''
++  const [tab, setTab] = useState('looks')
++  const [worn, setWorn] = useState(() => readLocalLook(id))
++  const [preview, setPreview] = useState<LocalItem | null>(null)
++  const [face, setFace] = useState<'front' | 'back'>('front')
++  const [emoteRun, setEmoteRun] = useState(0)
++  const [skin, setSkin] = useState(() => selectedLocalLobbyLook(id))
++  const [outfits, setOutfits] = useState(() => loadOutfits(id))
++  const [library, setLibrary] = useState<TextureEntry[]>([])
++  const [status, setStatus] = useState('')
++  const [busy, setBusy] = useState(false)
++  const [activeOutfit, setActiveOutfit] = useState('')
++  const input = useRef<HTMLInputElement>(null)
++  const alive = useRef(false)
++  const native = hasTauri()
++
++  useEffect(() => {
++    alive.current = true
++    if (native) void listTextures('skins').then((items) => { if (alive.current) setLibrary(items) }).catch(() => {})
++    return () => { alive.current = false }
++  }, [native])
++
++  function chooseTab(key: string) {
++    setTab(key)
++    setPreview(null)
++    setStatus('')
++    if (key === 'cape' || key === 'back') setFace('back')
++    else setFace('front')
++  }
++
++  function keep(next: LocalLook, message: string) {
++    setWorn(next)
++    setStatus(writeLocalLook(id, next) ? message : message + ' Settings storage is unavailable; this change is temporary.')
++    setActiveOutfit('')
++  }
++
++  async function acceptPng(name: string, data: string) {
++    if (!/^data:image\/png;base64,/i.test(data) || data.length > 1_800_000)
++      throw new Error('Choose a Minecraft skin PNG under 1.3 MB.')
++    // Check the actual PNG before saving it or trying it on.
++    const image = new Image()
++    image.src = data
++    await image.decode()
++    if (image.naturalWidth < 64 || image.naturalWidth > 1024
++      || (image.naturalWidth & (image.naturalWidth - 1)) !== 0
++      || ![image.naturalWidth / 2, image.naturalWidth].includes(image.naturalHeight))
++      throw new Error('Choose a 64×64 or 64×32 Minecraft skin, or a supported HD multiple.')
++    const slim = await detectSlimFromUrl(data).catch(() => false)
++    if (native) {
++      const items = await saveTexture('skins', name.replace(/\.png$/i, ''), data, slim)
++      if (alive.current) setLibrary(items)
++    }
++    if (!alive.current) return
++    setSkin({ skin: data, slim, cape: null })
++    const png = await toPngBase64(data)
++    if (id && png.length <= 350_000) saveLobbySkin(id, png, slim)
++    if (alive.current) setStatus('Skin ready in the launcher preview. It has not been uploaded to Minecraft.')
++  }
++
++  async function pickPng() {
++    if (busy) return
++    chooseTab('skin')
++    if (!native) { input.current?.click(); return }
++    setBusy(true)
++    try {
++      const picked = await pickTexture()
++      if (picked) await acceptPng(picked.name, picked.data)
++    } catch (e) { if (alive.current) setStatus(String(e)) }
++    finally { if (alive.current) setBusy(false) }
++  }
++
++  async function applySkin() {
++    if (!account || !native || busy) return
++    setBusy(true)
++    try {
++      const png = await toPngBase64(skin.skin)
++      if (!alive.current) return
++      if (account.kind === 'microsoft') {
++        const ms = await ensureMsAuth(account)
++        if (!ms) throw new Error('Sign in to Microsoft again before uploading a skin.')
++        if (!alive.current) return
++        await msUploadSkin(ms.id, png, skin.slim)
++        if (alive.current) setStatus('Skin uploaded to your Minecraft account. Purrlix accessories were not uploaded.')
++      } else if (account.kind === 'offline') {
++        await setLocalSkin(png, null, skin.slim)
++        if (alive.current) setStatus('Skin saved for the launcher’s local skin support. Purrlix accessories are preview-only.')
++      }
++    } catch (e) { if (alive.current) setStatus(String(e)) }
++    finally { if (alive.current) setBusy(false) }
++  }
++
++  useEffect(() => {
++    const upload = () => { void pickPng() }
++    const remove = () => { setPreview(null); keep({}, 'All launcher accessories removed.'); setFace('front') }
++    window.addEventListener(SKINS_IMPORT_EVENT, upload)
++    window.addEventListener(SKINS_UPLOAD_EVENT, upload)
++    window.addEventListener(SKINS_TAKE_OFF_EVENT, remove)
++    return () => {
++      window.removeEventListener(SKINS_IMPORT_EVENT, upload)
++      window.removeEventListener(SKINS_UPLOAD_EVENT, upload)
++      window.removeEventListener(SKINS_TAKE_OFF_EVENT, remove)
++    }
++  }, [id, busy, native])
++
++  const canRemove = Object.keys(worn).length > 0 || !!preview
++  useEffect(() => {
++    useTopBar.getState().setSkinsWorn(canRemove)
++    return () => useTopBar.getState().setSkinsWorn(false)
++  }, [canRemove])
++
++  function tryOn(item: LocalItem) {
++    setPreview(item)
++    setFace(item.slot === 'cape' || item.slot === 'back' ? 'back' : 'front')
++    if (item.slot === 'emote') setEmoteRun((n) => n + 1)
++    setStatus(item.slot === 'emote' ? 'Playing Star Salute in the launcher preview.' : 'Previewing ' + item.name + '.')
++  }
++
++  function equip(item: LocalItem) {
++    const already = worn[item.slot] === item.id
++    setPreview(null)
++    setFace(!already && (item.slot === 'cape' || item.slot === 'back') ? 'back' : 'front')
++    keep(toggleLocalItem(worn, item), already ? item.name + ' removed.' : item.name + ' equipped in the launcher.')
++    if (!already && item.slot === 'emote') setEmoteRun((n) => n + 1)
++  }
++
++  function rememberOutfit(next: Outfit[]) { setOutfits(next); saveOutfits(id, next) }
++
++  function saveLook() {
++    if (outfits.length >= 12) { setStatus('You have 12 saved looks. Remove one before saving another.'); return }
++    const next = addOutfit(outfits, {
++      skin: { url: skin.skin, slim: skin.slim },
++      cape: worn.cape ?? 'none',
++      cosmetics: LOCAL_WARDROBE.filter((item) => item.slot !== 'cape' && worn[item.slot]).map((item) => ({ id: item.id, slot: item.slot })),
++    })
++    rememberOutfit(next)
++    setStatus('Launcher look saved.')
++  }
++
++  function wearLook(outfit: Outfit) {
++    const next = parseLocalLook({ ...Object.fromEntries(outfit.cosmetics.map((c) => [c.slot, c.id])), cape: capeIdOf(outfit.cape) })
++    if (localSkinUrl(outfit.skin.url)) setSkin({ skin: outfit.skin.url, slim: outfit.skin.slim, cape: null })
++    else {
++      const local = library.find((entry) => entry.file === outfit.skin.myFile)
++      if (local) setSkin({ skin: local.data, slim: local.slim, cape: null })
++    }
++    setPreview(null)
++    keep(next, 'Loaded supported local items from ' + outfit.name + '.')
++    setActiveOutfit(outfit.id)
++    setFace(next.cape ? 'back' : 'front')
++  }
++
++  const shown = preview ? { ...worn, [preview.slot]: preview.id } : worn
++  const selected = LOCAL_WARDROBE.find((item) => item.slot === tab)
++  return (
++    <section className={'screen pw-screen' + (on ? ' on' : '')} id="s-skins">
++      <div className="pw-layout">
++        <aside className="pw-stage" aria-label="Character preview">
++          <div className="pw-stage-pixels" aria-hidden="true"><PixelField on={on} /></div>
++          <div className="pw-stage-title"><span className="pw-dot" /> Stage <span>{account?.nick ?? 'Guest'}</span></div>
++          <PurrlixWardrobeStage skin={skin.skin} slim={skin.slim} worn={shown} emoteRun={emoteRun} face={face} />
++          <div className="pw-stage-footer">
++            <div className="pw-worn" aria-label="Equipped accessories">
++              {LOCAL_WARDROBE.filter((i) => worn[i.slot]).map((i) => <button type="button" key={i.id} onClick={() => chooseTab(i.slot)} title={i.name} aria-label={i.name}><WardrobeArt slot={i.slot} color={i.tint} /></button>)}
++            </div>
++            <button className="btn sm secondary" type="button" onClick={() => setFace(face === 'front' ? 'back' : 'front')}>{face === 'front' ? 'Show back' : 'Show front'}</button>
++          </div>
++        </aside>
++        <main className="pw-panel">
++          <div className="pw-header">
++            <p className="pw-kicker">PURRLIX LOCKER</p>
++            <h2>Wardrobe</h2>
++            <p>Try on and save accessories in this launcher. These items do not change your look in Minecraft.</p>
++          </div>
++          <SectionBar sections={tabs} active={tab} onPick={chooseTab} />
++          <div role="tabpanel" aria-label={tabs.find((x) => x.key === tab)?.name} className="pw-content">
++            {selected && (
++              <>
++                <article className="pw-item" data-equipped={worn[selected.slot] === selected.id}>
++                  <div className="pw-art">
++                    {selected.id === PURRLIX_CAPE_ID ? <span className="pw-cape-art" aria-label="Pink Purrlix cape" /> : <WardrobeArt slot={selected.slot} color={selected.tint} />}
++                  </div>
++                  <div className="pw-item-copy">
++                    <span className="pw-kicker">{worn[selected.slot] === selected.id ? 'EQUIPPED' : 'BUILT-IN · FREE'}</span>
++                    <h3>{selected.name}</h3>
++                    <p>{selected.description}</p>
++                    <div className="pw-actions">
++                      <button type="button" className="btn sm secondary" onClick={() => tryOn(selected)}>{selected.slot === 'emote' ? 'Play emote' : 'Preview'}</button>
++                      <button type="button" className="btn sm primary" onClick={() => equip(selected)}>{worn[selected.slot] === selected.id ? 'Remove' : 'Equip'}</button>
++                      {preview?.id === selected.id && <button type="button" className="btn sm secondary" onClick={() => { setPreview(null); setStatus('Preview cleared.') }}>Clear preview</button>}
++                    </div>
++                  </div>
++                </article>
++              </>
++            )}
++            {tab === 'looks' && (
++              <div className="pw-shelf">
++                <button type="button" className="btn sm primary" onClick={saveLook}>Save current look</button>
++                {outfits.length ? outfits.map((o) => (
++                  <div className="pw-row" key={o.id}>
++                    <span>{o.name}{capeIdOf(o.cape) ? ' · Purrlix Pink' : ''}</span>
++                    <div className="pw-actions">
++                      <button type="button" className="btn sm secondary" aria-pressed={activeOutfit === o.id} onClick={() => wearLook(o)}>Equip look</button>
++                      <button type="button" className="btn sm secondary" onClick={() => rememberOutfit(removeOutfit(outfits, o.id))}>Delete saved look</button>
++                    </div>
++                  </div>
++                )) : <p className="pw-muted">No saved looks yet. Equip items from the tabs above, then save your look here.</p>}
++              </div>
++            )}
++            {tab === 'skin' && (
++              <div className="pw-shelf">
++                <div className="pw-actions">
++                  {(['steve', 'alex'] as const).map((model) => (
++                    <button type="button" className="btn sm secondary" key={model} aria-pressed={localLobbyModel(id) === model && skin.skin === '/purrlix-' + model + '.png'}
++                      onClick={() => { selectLobbyModel(id, model); setSkin(selectedLocalLobbyLook(id)); setStatus('Default character selected.') }}>{model === 'steve' ? 'Steve' : 'Alex'}</button>
++                  ))}
++                  <button type="button" className="btn sm primary" disabled={busy} onClick={() => { void pickPng() }}>Import skin PNG</button>
++                  {native && (account?.kind === 'microsoft' || account?.kind === 'offline') &&
++                    <button type="button" className="btn sm secondary" disabled={busy} onClick={() => { void applySkin() }}>{account.kind === 'microsoft' ? 'Apply skin to Minecraft account' : 'Save local skin'}</button>}
++                </div>
++                {library.map((entry) => <div className="pw-row" key={entry.file}>
++                  <span>{entry.name}</span>
++                  <button type="button" className="btn sm secondary" onClick={() => {
++                    setSkin({ skin: entry.data, slim: entry.slim, cape: null })
++                    void toPngBase64(entry.data).then((data) => { if (alive.current && id) saveLobbySkin(id, data, entry.slim) }).catch(() => {})
++                  }}>Preview skin</button>
++                </div>)}
++              </div>
++            )}
++            <p className="pw-status" role="status">{status}</p>
++          </div>
++        </main>
++      </div>
++      {!native && <input hidden ref={input} type="file" accept="image/png,.png" onChange={({ currentTarget }) => {
++        const file = currentTarget.files?.[0]
++        currentTarget.value = ''
++        if (!file) return
++        if (file.size > 1_300_000) { setStatus('Choose a skin PNG under 1.3 MB.'); return }
++        const read = new FileReader()
++        read.onload = () => void acceptPng(file.name, String(read.result)).catch((e) => { if (alive.current) setStatus(String(e)) })
++        read.onerror = () => { if (alive.current) setStatus('Could not read this skin image.') }
++        read.readAsDataURL(file)
++      }} />}
++    </section>
++  )
++}
+diff --git a/src/components/character/PurrlixWardrobeStage.tsx b/src/components/character/PurrlixWardrobeStage.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/character/PurrlixWardrobeStage.tsx
+@@ -0,0 +1,200 @@
++import { useEffect, useRef, useState } from 'react'
++import type { PointerEvent } from 'react'
++import type { Group } from 'three'
++import { FlatFigure } from './FlatFigure'
++import { WardrobeArt } from './PurrlixWardrobeArt'
++import { LOCAL_WARDROBE, PURRLIX_CAPE_URL, type LocalLook } from '../../lib/purrlixWardrobe'
++import { loadMine3d, type Mine3dModule } from '../../lib/mine3d'
++import type { CosmeticAnchorName, SkinViewEngine } from '../../vendor/mine3d'
++
++type Three = typeof import('three')
++
++function pieces(t: Three, worn: LocalLook) {
++  const items: Array<{ group: Group; anchor: CosmeticAnchorName }> = []
++  const materials: Array<{ dispose(): void }> = []
++  const group = (anchor: CosmeticAnchorName) => {
++    const result = new t.Group()
++    items.push({ group: result, anchor })
++    return result
++  }
++  const cube = (g: Group, w: number, h: number, d: number, x: number, y: number, z: number, color: number) => {
++    const material = new t.MeshLambertMaterial({ color })
++    materials.push(material)
++    const m = new t.Mesh(new t.BoxGeometry(w, h, d), material)
++    m.position.set(x, y, z)
++    g.add(m)
++  }
++  if (worn.head) {
++    const g = group('head')
++    cube(g, 9, 1.8, 9, 0, 8, 0, 0x583476)
++    for (const x of [-3.1, 0, 3.1]) {
++      cube(g, 1.7, x === 0 ? 3.5 : 2.6, 1.8, x, 9.3, 3.9, 0xb775fc)
++      cube(g, 1.5, 2.4, 1.6, x, 9.2, -3.9, 0x9658de)
++    }
++    cube(g, 1.55, 1.55, .4, 0, 8.1, 4.7, 0xf7a9e8)
++  }
++  if (worn.body) {
++    const g = group('body')
++    cube(g, 2.6, 2.6, .5, 1.45, 2.5, 2.4, 0x3e2853)
++    cube(g, .9, 3.3, .55, 1.45, 2.5, 2.78, 0xffbf5c)
++    cube(g, 3.3, .9, .55, 1.45, 2.5, 2.78, 0xffcf7c)
++  }
++  if (worn.back) {
++    const g = group('body')
++    // Offset clears the vanilla cape layer when both previews are equipped.
++    const z = worn.cape ? -5.1 : -4
++    cube(g, 7, 9, 3.6, 0, 0, z, 0x2b899b)
++    cube(g, 7.5, 2.3, 4, 0, 3.35, z, 0x5ad3d5)
++    cube(g, 5.6, 3, 1.3, 0, -.9, z - 2.18, 0x374477)
++    cube(g, 1.8, .7, .35, 0, -.9, z - 2.9, 0xffd882)
++    for (const x of [-2.5, 2.5]) cube(g, .8, 8.5, .7, x, 0, 2.15, 0x55adb3)
++  }
++  if (worn.pet) {
++    const g = group('root')
++    g.position.set(9, 2, .6)
++    cube(g, 4.5, 4.2, 3.6, 0, 0, 0, 0x58b9ce)
++    cube(g, 3.4, 2.4, .3, 0, 0, 1.9, 0x34325f)
++    for (const x of [-.9, .9]) cube(g, .5, .75, .25, x, .15, 2.12, 0xc1fcf3)
++    cube(g, .5, 1.5, .5, 0, 2.55, 0, 0x9366c7)
++    cube(g, 1.2, .9, .9, 0, 3.45, 0, 0xffd584)
++  }
++  return { items, materials }
++}
++
++export function PurrlixWardrobeStage({ skin, slim, worn, emoteRun, face }: {
++  skin: string; slim: boolean; worn: LocalLook; emoteRun: number; face: 'front' | 'back'
++}) {
++  const canvas = useRef<HTMLCanvasElement>(null)
++  const engine = useRef<SkinViewEngine | null>(null)
++  const drag = useRef<{ x: number; yaw: number } | null>(null)
++  const yaw = useRef(0)
++  const [ready, setReady] = useState<{ module: Mine3dModule; three: Three } | null>(null)
++  const [visible, setVisible] = useState(false)
++  const [lost, setLost] = useState(false)
++
++  useEffect(() => {
++    let alive = true
++    let instance: SkinViewEngine | null = null
++    let observer: ResizeObserver | undefined
++    const el = canvas.current
++    if (!el) return
++    const lose = (e: Event) => { e.preventDefault(); instance?.stop(); setLost(true) }
++    el.addEventListener('webglcontextlost', lose)
++    void Promise.all([loadMine3d(), import('three')]).then(([module, three]) => {
++      if (!alive) return
++      instance = new module.SkinViewEngine(el, { autoResize: false, autoDetectModel: false, transparent: true, enableControls: false })
++      engine.current = instance
++      const fit = () => {
++        if (!instance) return
++        instance.setSize(el.clientWidth || 360, el.clientHeight || 420)
++        instance.fitPlayerToFrame({ fillY: .72 })
++      }
++      fit()
++      if (typeof ResizeObserver === 'function') {
++        observer = new ResizeObserver(fit)
++        observer.observe(el)
++      }
++      instance.setPlayerYaw(yaw.current)
++      instance.setContactShadowVisible(true)
++      instance.start()
++      setReady({ module, three })
++    }).catch(() => { if (alive) setLost(true) })
++    return () => {
++      alive = false
++      observer?.disconnect()
++      el.removeEventListener('webglcontextlost', lose)
++      engine.current = null
++      instance?.dispose()
++    }
++  }, [])
++
++  useEffect(() => {
++    const view = engine.current
++    if (!view || !ready || lost) return
++    let alive = true
++    const image = new Image()
++    image.src = skin
++    void image.decode().then(async () => {
++      if (!alive) return
++      view.setModelType(slim ? ready.module.SkinModelType.Slim : ready.module.SkinModelType.Classic)
++      await view.setSkin(image)
++      if (!alive) return
++      view.fitPlayerToFrame({ fillY: .72 })
++      setVisible(true)
++    }).catch(() => { if (alive) setVisible(false) })
++    return () => { alive = false }
++  }, [lost, ready, skin, slim])
++
++  useEffect(() => {
++    const view = engine.current
++    if (!ready || lost || !view) return
++    if (!worn.cape) {
++      view.clearCape()
++      return
++    }
++    let alive = true
++    const image = new Image()
++    image.src = PURRLIX_CAPE_URL
++    void image.decode().then(() => {
++      if (alive) return view.setCape(image)
++    }).catch(() => undefined)
++    return () => { alive = false }
++  }, [lost, ready, worn.cape])
++
++  useEffect(() => {
++    const view = engine.current
++    if (!ready || lost || !view) return
++    const { items, materials } = pieces(ready.three, worn)
++    for (const { group, anchor } of items) view.attachCosmetic(anchor, group)
++    return () => {
++      view.clearCosmetics()
++      for (const material of materials) material.dispose()
++    }
++  }, [lost, ready, worn.head, worn.body, worn.back, worn.pet, worn.cape])
++
++  useEffect(() => {
++    yaw.current = face === 'back' ? Math.PI + .2 : .2
++    engine.current?.setPlayerYaw(yaw.current)
++  }, [face])
++
++  const [playing, setPlaying] = useState(false)
++  useEffect(() => {
++    if (!emoteRun) return
++    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
++    const view = engine.current
++    setPlaying(true)
++    view?.setAnimation(ready?.module.createSkinAnimation('wave') ?? null)
++    const done = setTimeout(() => {
++      view?.setAnimation(ready?.module.createSkinAnimation('idle') ?? null)
++      setPlaying(false)
++    }, 2300)
++    return () => clearTimeout(done)
++  }, [emoteRun, ready])
++
++  function begin(event: PointerEvent<HTMLCanvasElement>) {
++    if (!visible || lost || event.button !== 0) return
++    drag.current = { x: event.clientX, yaw: yaw.current }
++    event.currentTarget.setPointerCapture(event.pointerId)
++  }
++  function turn(event: PointerEvent<HTMLCanvasElement>) {
++    if (!drag.current) return
++    yaw.current = drag.current.yaw + (event.clientX - drag.current.x) * .012
++    engine.current?.setPlayerYaw(yaw.current)
++  }
++
++  return (
++    <div className="pw-stage-image" data-view={visible && !lost ? '3d' : '2d'} data-facing={face} data-emote-playing={playing}>
++      <canvas className="pw-canvas" ref={canvas} aria-label="Rotate character preview by dragging"
++        hidden={!visible || lost}
++        onPointerDown={begin} onPointerMove={turn}
++        onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }}
++        onLostPointerCapture={() => { drag.current = null }} />
++      {(!visible || lost) && <div className={'pw-flat' + (playing ? ' pw-flat-emote' : '')}>
++        <FlatFigure url={skin} slim={slim} />
++        {LOCAL_WARDROBE.filter((item) => item.slot !== 'emote' && worn[item.slot]).map((item) =>
++          item.slot === 'cape' ? <span className="pw-flat-cape" key={item.id} /> :
++            <span className={'pw-flat-accessory pw-flat-' + item.slot} key={item.id}><WardrobeArt slot={item.slot} color={item.tint}/></span>)}
++      </div>}
++    </div>
++  )
++}
+diff --git a/src/components/character/PurrlixWardrobeArt.tsx b/src/components/character/PurrlixWardrobeArt.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/character/PurrlixWardrobeArt.tsx
+@@ -0,0 +1,16 @@
++import type { WardrobeSlot } from '../../lib/purrlixWardrobe'
++
++export function WardrobeArt({ slot, color }: { slot: WardrobeSlot; color: string }) {
++  const foreground = '#fff1fc'
++  const shadow = '#211235'
++  return (
++    <svg viewBox="0 0 32 32" fill={color} shapeRendering="crispEdges" aria-hidden="true">
++      {slot === 'head' && <><path d="M4 9h5v6h4V7h6v8h4V9h5v17H4z"/><path fill={shadow} d="M4 21h24v5H4z"/><path fill={foreground} d="M14 16h4v4h-4z"/></>}
++      {slot === 'body' && <><path fill={shadow} d="M12 5h8v5h7v8h-4v8H9v-8H5v-8h7z"/><path d="M14 7h4v6h7v4h-6v6h-6v-6H7v-4h7z"/><path fill={foreground} d="M14 13h4v4h-4z"/></>}
++      {slot === 'back' && <><path d="M10 6h12v3h4v18H6V9h4z"/><path fill={shadow} d="M9 11h14v6H9z"/><path fill={foreground} d="M12 20h8v3h-8z"/></>}
++      {slot === 'pet' && <><path d="M14 3h4v6h8v4h3v11h-4v4H7v-4H3V13h3V9h8z"/><path fill={shadow} d="M9 15h14v8H9z"/><path fill={foreground} d="M11 17h3v3h-3zm7 0h3v3h-3zM14 3h4v3h-4z"/></>}
++      {slot === 'emote' && <><path d="M13 7h5v9l3-3h4v4h3v8h-4v4H12v-3H8v-6h4v2h1z"/><path fill={foreground} d="M5 5h4v3H5zM3 10h5v3H3zM22 4h5v3h-5z"/></>}
++      {slot === 'cape' && <><path d="M9 4h14v24H9z"/><path fill={shadow} d="M9 25h14v3H9z"/><path fill={foreground} d="M12 9h8v8h-5v5h-3zm3 3v2h2v-2z"/></>}
++    </svg>
++  )
++}
+diff --git a/src/lib/purrlixWardrobe.ts b/src/lib/purrlixWardrobe.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/purrlixWardrobe.ts
+@@ -0,0 +1,61 @@
++export const PURRLIX_CAPE_URL = '/capes/purrlix-pink.png'
++export const PURRLIX_CAPE_ID = 'purrlix-pink'
++
++export type WardrobeSlot = 'cape' | 'head' | 'body' | 'back' | 'pet' | 'emote'
++export interface LocalItem {
++  id: string
++  slot: WardrobeSlot
++  name: string
++  description: string
++  tint: string
++}
++
++export const LOCAL_WARDROBE: readonly LocalItem[] = [
++  { id: PURRLIX_CAPE_ID, slot: 'cape', name: 'Purrlix Pink', description: 'Pink pixel cape with the Purrlix P.', tint: '#f88fda' },
++  { id: 'purrlix-crown', slot: 'head', name: 'Amethyst Crown', description: 'A midnight crown tipped with amethyst.', tint: '#c58bff' },
++  { id: 'purrlix-badge', slot: 'body', name: 'Star Badge', description: 'A bright pixel badge for your chest.', tint: '#ffd37b' },
++  { id: 'purrlix-pack', slot: 'back', name: 'Pixel Pack', description: 'A two-tone explorer backpack.', tint: '#63d9d7' },
++  { id: 'purrlix-orbit', slot: 'pet', name: 'Orbit Buddy', description: 'A tiny hovering cube with a star antenna.', tint: '#93e7f3' },
++  { id: 'purrlix-salute', slot: 'emote', name: 'Star Salute', description: 'Wave to the wardrobe camera.', tint: '#f9b4e3' },
++]
++
++export type LocalLook = Partial<Record<WardrobeSlot, string>>
++const key = (accountId: string) => 'purrlix-local-wardrobe:' + (accountId || 'guest')
++type ReadStore = Pick<Storage, 'getItem'>
++type WriteStore = Pick<Storage, 'setItem'>
++
++export function capeIdOf(value: unknown): string | undefined {
++  if (value === PURRLIX_CAPE_ID || value === 'millida' || value === 'design:millida' || value === '/capes/millida.png') return PURRLIX_CAPE_ID
++  return undefined
++}
++
++export function parseLocalLook(raw: unknown): LocalLook {
++  if (!raw || typeof raw !== 'object') return {}
++  const input = raw as Record<string, unknown>
++  const out: LocalLook = {}
++  for (const item of LOCAL_WARDROBE) {
++    const rawValue = input[item.slot]
++    const value = item.slot === 'cape' ? capeIdOf(rawValue) : rawValue
++    if (value === item.id) out[item.slot] = item.id
++  }
++  return out
++}
++
++export function readLocalLook(accountId: string, store?: ReadStore): LocalLook {
++  try { return parseLocalLook(JSON.parse((store ?? localStorage).getItem(key(accountId)) ?? '{}')) }
++  catch { return {} }
++}
++
++export function writeLocalLook(accountId: string, look: LocalLook, store?: WriteStore): boolean {
++  try {
++    (store ?? localStorage).setItem(key(accountId), JSON.stringify(parseLocalLook(look)))
++    return true
++  } catch { return false }
++}
++
++export function toggleLocalItem(look: LocalLook, item: LocalItem): LocalLook {
++  const next = { ...look }
++  if (look[item.slot] === item.id) delete next[item.slot]
++  else next[item.slot] = item.id
++  return next
++}
+diff --git a/src/styles/pixel/purrlix-wardrobe.css b/src/styles/pixel/purrlix-wardrobe.css
+new file mode 100644
+--- /dev/null
++++ b/src/styles/pixel/purrlix-wardrobe.css
+@@ -0,0 +1,49 @@
++.pw-screen { height: 100%; min-height: 0; overflow: auto; }
++.pw-layout { display: grid; grid-template-columns: minmax(250px, .88fr) minmax(360px, 1.12fr); gap: 16px; min-height: 450px; height: 100%; padding: 16px; box-sizing: border-box; }
++.pw-stage, .pw-panel { min-width: 0; min-height: 0; border: 1px solid #76539370; border-radius: 16px; background: #1a1128; }
++.pw-stage { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; isolation: isolate; }
++.pw-stage-pixels { position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .72; overflow: hidden; }
++.pw-stage-title, .pw-stage-footer { display: flex; align-items: center; gap: 8px; padding: 12px; z-index: 1; color: #faf0ff; }
++.pw-stage-title > span:last-child { margin-left: auto; color: #ecd8fc; overflow: hidden; text-overflow: ellipsis; }
++.pw-stage-footer { justify-content: space-between; background: #22143590; }
++.pw-dot { width: 7px; height: 7px; background: #f3a4eb; box-shadow: 0 0 12px #af70fb; }
++.pw-stage-image { position: relative; min-height: 260px; display: grid; place-items: center; }
++.pw-canvas { position: absolute; width: 100%; height: 100%; touch-action: none; cursor: grab; outline: none; }
++.pw-canvas:active { cursor: grabbing; }
++.pw-canvas[hidden] { display: none; }
++.pw-flat { position: absolute; inset: 10% auto 10%; aspect-ratio: 1 / 2; display: grid; place-items: center; }
++.pw-flat .flat-figure { z-index: 1; }
++.pw-flat-accessory { position: absolute; z-index: 2; pointer-events: none; }
++.pw-flat-head { top: -8%; left: 32%; width: 36%; }
++.pw-flat-body { top: 31%; left: 48%; width: 20%; }
++.pw-flat-back { top: 31%; right: -1%; width: 28%; }
++.pw-flat-pet { top: 31%; right: -31%; width: 30%; }
++.pw-flat-cape { position: absolute; left: 20%; top: 27%; width: 59%; height: 59%; background: #aa428b url('/capes/purrlix-pink.png') 22.222% 6.25% / 640% 200%; border: 1px solid #f38bda; transform: rotate(-10deg); image-rendering: pixelated; }
++.pw-stage-image[data-facing='back'] .pw-flat-cape { z-index: 2; }
++.pw-flat-emote { animation: pw-salute .65s ease-in-out 3; }
++@keyframes pw-salute { 45% { transform: translateY(-8px) rotate(-5deg); } }
++.pw-worn { display: flex; min-width: 0; flex-wrap: wrap; gap: 4px; }
++.pw-worn button { cursor: pointer; width: 26px; height: 26px; padding: 2px; background: #44205b; border: 1px solid #8253ab; border-radius: 4px; }
++.pw-worn svg { width: 100%; height: 100%; display: block; }
++.pw-panel { display: flex; flex-direction: column; overflow: auto; gap: 13px; padding: 16px; }
++.pw-header h2 { color: #fff6ff; margin: 3px 0 5px; font-size: 26px; }
++.pw-header p, .pw-item p, .pw-muted { color: #d7c7e6; margin: 0; }
++.pw-kicker { color: #f2a9e8 !important; font-size: 10px; letter-spacing: 1.2px; font-weight: 800; }
++.pw-panel .ch-secs { flex-wrap: wrap; gap: 4px; }
++.pw-panel .ch-slot { min-width: 49px; }
++.pw-content { padding-top: 5px; min-height: 140px; }
++.pw-content .btn { white-space: normal; }
++.pw-item { display: grid; grid-template-columns: 102px minmax(0, 1fr); align-items: center; gap: 15px; background: #291938; border: 1px solid #80579c70; border-radius: 12px; padding: 12px; }
++.pw-item[data-equipped=true] { border-color: #d68df3; }
++.pw-art { display: grid; place-items: center; height: 92px; border-radius: 8px; background: radial-gradient(#5b3978, #22142d); }
++.pw-art svg { width: 66px; height: 66px; filter: drop-shadow(0 3px #170e23); }
++.pw-cape-art { width: 40px; height: 64px; margin-top: 1px; background-image: url('/capes/purrlix-pink.png'); background-size: 256px 128px; background-position: -48px -4px; image-rendering: pixelated; filter: drop-shadow(0 3px #170e23); }
++.pw-item h3 { color: #fff4fd; margin: 3px 0 5px; font-size: 18px; }
++.pw-actions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
++.pw-item .pw-actions { margin-top: 10px; }
++.pw-shelf { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
++.pw-row { align-self: stretch; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; background: #291938; border-radius: 8px; color: #f2e7fc; }
++.pw-status { min-height: 1.4em; color: #f6bbf1; margin: 8px 0 0; }
++@media (max-width: 760px) { .pw-layout { height: auto; grid-template-columns: 1fr; } .pw-stage { min-height: 350px; } .pw-panel { overflow: visible; } }
++@media (max-width: 420px) { .pw-item { grid-template-columns: 65px minmax(0, 1fr); } .pw-art svg { width: 45px; height: 45px; } }
++@media (prefers-reduced-motion: reduce) { .pw-flat-emote { animation: none; } }

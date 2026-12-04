@@ -1,9 +1,9 @@
-name: Purrlix Windows English and Discord test build
+name: Purrlix Windows Purrlix Wardrobe test build
 
 on:
   workflow_dispatch:
   push:
-    branches: [purrlix-windows-english-discord]
+    branches: [purrlix-windows-wardrobe]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-English-Discord-Test
+            artifact: Purrlix-Launcher-Windows-x64-Wardrobe-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -139,6 +139,7 @@ jobs:
               'Minecraft Java and a Minecraft account are not bundled.',
             'For Purrlix HUD: My builds > Set up Purrlix Client > Play. The bundled mod is installed automatically for compatible Fabric 1.21.11 builds.',
             'Right Shift in a world opens the local HUD and capes. Do not install a second JAR manually.',
+            'Launcher wardrobe previews are local; they do not sync to Minecraft servers.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
