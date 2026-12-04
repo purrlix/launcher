@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^^^^^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -96,3 +96,11 @@ brand = (here / 'purrlix-brand.png').read_bytes()
 if hashlib.sha256(brand).hexdigest() != '0858b84341c449d80b6f89973a41402f718e8f0b9f5d012de007b358b675714b':
     raise SystemExit('Unexpected Purrlix brand artwork checksum')
 (root / 'public' / 'purrlix-brand.png').write_bytes(brand)
+
+
+# Preserve the local player figures in CI, independently of preview artwork.
+login_art = here / 'login-characters.patch'
+if hashlib.sha256(login_art.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != '396489398bdd875401342a384903f20803333cc0dc39ba356fee9c09b3710b2a':
+    raise SystemExit('Unexpected Purrlix login update checksum')
+subprocess.run(['git','apply','--ignore-space-change','--check',str(login_art)],cwd=root,check=True)
+subprocess.run(['git','apply','--ignore-space-change',str(login_art)],cwd=root,check=True)
