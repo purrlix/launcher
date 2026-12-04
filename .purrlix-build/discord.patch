@@ -1,0 +1,352 @@
+diff --git a/src/ipc/commands.ts b/src/ipc/commands.ts
+--- a/src/ipc/commands.ts
++++ b/src/ipc/commands.ts
+@@ -476,11 +476,7 @@
+   details: string,
+   state: string,
+   playing: boolean,
+-  largeImage?: string,
+-  largeText?: string,
+-  joinUrl?: string,
+-  profileSlug?: string,
+-) => invoke<DiscordStatus>('discord_presence', { details, state, playing, largeImage, largeText, joinUrl, profileSlug })
++) => invoke<DiscordStatus>('discord_presence', { details, state, playing })
+ 
+ export const discordStatus = () => invoke<DiscordStatus>('discord_status')
+ 
+diff --git a/src/lib/launch.ts b/src/lib/launch.ts
+--- a/src/lib/launch.ts
++++ b/src/lib/launch.ts
+@@ -7,10 +7,9 @@
+ import type { UnlistenFn } from '../ipc/tauri'
+ import type { LaunchAuth } from '../ipc/commands'
+ import { api, hasMillidaAccount } from './api'
+-import { joinPageUrl } from './invite'
+ import { beatKey, beatStatus, presenceBeatDue } from './presence'
+ import { isPresenceTracked } from './realtime'
+-import { effectiveNick, getAccount, isMillidaKind, launchAuthKind, millidaGameNick, profileSlug } from '../state/accounts'
++import { effectiveNick, getAccount, isMillidaKind, launchAuthKind, millidaGameNick } from '../state/accounts'
+ import { ensureMsAuth, startMsLogin } from '../state/msLogin'
+ import { uiChoice, uiConfirm } from '../state/confirm'
+ import { useProfiles } from '../state/profiles'
+@@ -131,19 +130,12 @@
+   const playing = status === 'playing'
+   const nick = (getAccount() || { nick: '' }).nick || ''
+   const build = session ? session.profile : ''
+-  const pack = build ? useProfiles.getState().profiles.find((p) => p.name === build) : undefined
+   const label = build ? await import('./presenceBuild').then((m) => m.presenceBuild(build, sessionAt)).catch(() => build) : ''
+-  // Discord only proxies https images; data: and local paths are silently ignored.
+-  const icon = pack && pack.icon && pack.icon.startsWith('https://') ? pack.icon : ''
+   // Discord shows this to people of every language, so it is English regardless of the UI language.
+   const details = playing ? (label ? `Playing · ${label}` : 'In game') : 'In launcher'
+-  const addr = (session && session.server) || ''
+   const place = (session && (session.serverName || session.server)) || server || ''
+   const state = playing && place ? `Server: ${place}` : nick ? `Nick: ${nick}` : 'Purrlix Launcher'
+-  // Версия сборки уезжает в ссылку: принимающий лаунчер иначе знает только
+-  // адрес и заходит тем, что у гостя выбрано сейчас.
+-  const joinUrl = playing && addr ? joinPageUrl(addr, (session && session.serverName) || null, pack && pack.version) : ''
+-  return ipcDiscordPresence(details, state, playing, icon, label, joinUrl, profileSlug())
++  return ipcDiscordPresence(details, state, playing)
+     .then((st) => (st && st.userId) || '')
+     .catch(() => '')
+ }
+@@ -172,8 +164,12 @@
+ const CLOUD_HEARTBEAT = false
+ 
+ export function heartbeat(status?: string, server?: string | null) {
+-  if (!CLOUD_HEARTBEAT) return
+   const beat = beatStatus(status, !!session, hasTauri())
++  // Rich Presence uses local Discord IPC and must not depend on upstream cloud telemetry.
++  if (!CLOUD_HEARTBEAT) {
++    void discordPresence(beat, server)
++    return
++  }
+   if (beat === 'playing' && session && (!status || status === 'lobby'))
+     server = session.serverName || session.server
+   const playing = beat === 'playing'
+diff --git a/src-tauri/src/commands/accounts.rs b/src-tauri/src/commands/accounts.rs
+--- a/src-tauri/src/commands/accounts.rs
++++ b/src-tauri/src/commands/accounts.rs
+@@ -10,19 +10,11 @@
+     details: String,
+     state: String,
+     playing: bool,
+-    large_image: Option<String>,
+-    large_text: Option<String>,
+-    join_url: Option<String>,
+-    profile_slug: Option<String>,
+ ) -> discord::DiscordStatus {
+     discord::set_activity(discord::Presence {
+         details,
+         state,
+         playing,
+-        large_image: large_image.unwrap_or_default(),
+-        large_text: large_text.unwrap_or_default(),
+-        join_url: join_url.unwrap_or_default(),
+-        profile_slug: profile_slug.unwrap_or_default(),
+     })
+     .await;
+     discord::status()
+diff --git a/src-tauri/src/discord.rs b/src-tauri/src/discord.rs
+--- a/src-tauri/src/discord.rs
++++ b/src-tauri/src/discord.rs
+@@ -27,9 +27,8 @@
+ 
+ // Public application id from the Discord Developer Portal. Discord needs it to show the name and pictures. It is not a secret.
+ const RETRY_AFTER: Duration = Duration::from_secs(30);
+-const SITE_URL: &str = "https://purrlix-services.invalid/launcher";
+-const DISCORD_URL: &str = "https://discord.gg/mcru";
+-const PROFILE_BASE: &str = "https://purrlix-services.invalid/u/";
++const SITE_URL: &str = "https://github.com/purrlix/launcher";
++const PURRLIX_DISCORD_APP_ID: &str = "1571845947309162577";
+ 
+ /// Longest a caller waits for the socket before it is told what is known so
+ /// far. The frontend gives presence two seconds before it beats without the
+@@ -43,22 +42,6 @@
+ /// Every abandoned worker leaks a thread, so replacing one cannot be endless.
+ /// After this many, presence stays off until the launcher is restarted.
+ const MAX_RESPAWNS: u64 = 3;
+-
+-fn profile_url(slug: &str) -> Option<String> {
+-    let ok = (1..=48).contains(&slug.len())
+-        && slug
+-            .chars()
+-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+-    if ok {
+-        Some(format!("{}{}", PROFILE_BASE, slug.to_ascii_lowercase()))
+-    } else {
+-        None
+-    }
+-}
+-
+-fn app_id() -> String {
+-    std::env::var("PURRLIX_DISCORD_APP_ID").unwrap_or_default()
+-}
+ 
+ static TX: Mutex<Option<Sender<Job>>> = Mutex::new(None);
+ static GENERATION: AtomicU64 = AtomicU64::new(0);
+@@ -70,7 +53,6 @@
+ static LAST_TRY: Mutex<Option<Instant>> = Mutex::new(None);
+ static LAST_ERROR: Mutex<String> = Mutex::new(String::new());
+ static LAST_OK: Mutex<String> = Mutex::new(String::new());
+-static LAST_SLUG: Mutex<String> = Mutex::new(String::new());
+ /// Discord account the local client is signed in as, taken from the READY
+ /// frame. The exp bridge pays for hours only while the launcher activity is
+ /// actually visible on the player's own Discord, so the server has to know
+@@ -103,10 +85,6 @@
+     pub details: String,
+     pub state: String,
+     pub playing: bool,
+-    pub large_image: String,
+-    pub large_text: String,
+-    pub join_url: String,
+-    pub profile_slug: String,
+ }
+ 
+ enum Work {
+@@ -135,7 +113,7 @@
+ pub fn status() -> DiscordStatus {
+     DiscordStatus {
+         connected: CONNECTED.load(Ordering::SeqCst),
+-        app_id: app_id(),
++        app_id: PURRLIX_DISCORD_APP_ID.to_owned(),
+         last_error: lock(&LAST_ERROR).clone(),
+         last_activity: lock(&LAST_OK).clone(),
+         user_id: if VISIBLE.load(Ordering::SeqCst) { lock(&USER_ID).clone() } else { String::new() },
+@@ -172,13 +150,13 @@
+     let mut guard = lock(&TX);
+     if is_stuck(BUSY_SINCE.load(Ordering::SeqCst), now_ms(), OP_TIMEOUT) {
+         if RESPAWNS.fetch_add(1, Ordering::SeqCst) >= MAX_RESPAWNS {
+-            note_err("Discord не отвечает: активность отключена до перезапуска лаунчера".into());
++            note_err("Discord is not responding. Activity is disabled until the launcher restarts.".into());
+             CONNECTED.store(false, Ordering::SeqCst);
+             VISIBLE.store(false, Ordering::SeqCst);
+             *guard = None;
+             return false;
+         }
+-        note_err("Discord не отвечает: соединение пересоздаётся".into());
++        note_err("Discord is not responding. Reconnecting.".into());
+         // The abandoned thread is still inside its read. Retiring its
+         // generation is what stops it from writing state after we gave up on it.
+         GENERATION.fetch_add(1, Ordering::SeqCst);
+@@ -211,7 +189,6 @@
+ }
+ 
+ pub async fn set_activity(presence: Presence) {
+-    *lock(&LAST_SLUG) = presence.profile_slug.clone();
+     submit(Work::Set(Box::new(presence))).await;
+ }
+ 
+@@ -235,12 +212,9 @@
+             Work::Set(presence) => apply(&mut client, &mut since, &presence),
+             Work::Reconnect => {
+                 *lock(&LAST_TRY) = None;
+-                let slug = lock(&LAST_SLUG).clone();
+                 let presence = Presence {
+                     details: "In launcher".into(),
+                     state: "Purrlix Launcher".into(),
+-                    profile_slug: slug,
+-                    ..Presence::default()
+                 };
+                 apply(&mut client, &mut since, &presence);
+             }
+@@ -268,10 +242,7 @@
+     if client.is_some() {
+         return true;
+     }
+-    let id = app_id();
+-    if id.trim().is_empty() {
+-        return false;
+-    }
++    let id = PURRLIX_DISCORD_APP_ID;
+     {
+         let mut last = lock(&LAST_TRY);
+         if let Some(t) = *last {
+@@ -282,8 +253,8 @@
+         *last = Some(Instant::now());
+     }
+ 
+-    match DiscordIpcClient::new(&id) {
+-        Ok(mut c) => match handshake(&mut c, &id) {
++    match DiscordIpcClient::new(id) {
++        Ok(mut c) => match handshake(&mut c, id) {
+             Ok(user) => {
+                 *lock(&USER_ID) = user;
+                 CONNECTED.store(true, Ordering::SeqCst);
+@@ -294,12 +265,12 @@
+                 lock(&USER_ID).clear();
+                 CONNECTED.store(false, Ordering::SeqCst);
+                 VISIBLE.store(false, Ordering::SeqCst);
+-                note_err(format!("нет соединения с Discord: {}", e));
++                note_err(format!("Could not connect to Discord: {}", e));
+                 false
+             }
+         },
+         Err(e) => {
+-            note_err(format!("клиент не создан: {}", e));
++            note_err(format!("Could not create Discord client: {}", e));
+             false
+         }
+     }
+@@ -326,13 +297,8 @@
+     Ok(val["data"]["user"]["id"].as_str().unwrap_or_default().to_string())
+ }
+ 
+-const JOIN_PREFIX: &str = "https://purrlix-services.invalid/join?";
+-
+-/// `large_image` may be an https URL: Discord proxies external images itself.
+-/// `join_url` replaces the download button while the player is on a server; it is
+-/// restricted to our own join page because the value comes from the webview.
+-/// `profile_slug` is a slug, not a URL: the address is built here so the webview
+-/// cannot point the button anywhere else. Empty slug keeps the Discord button.
++/// The Discord application owns the displayed icon and name. Do not send
++/// upstream profile URLs or Discord invite buttons.
+ fn apply(client: &mut Option<DiscordIpcClient>, since: &mut Option<i64>, p: &Presence) {
+     if !ensure_connected(client) {
+         return;
+@@ -350,47 +316,17 @@
+         *since = None;
+     }
+ 
+-    let big = if p.large_image.starts_with("https://") { p.large_image.as_str() } else { "logo" };
+-    let big_text = if p.large_text.is_empty() { "Purrlix Launcher" } else { p.large_text.as_str() };
+-    let join_ok = p.playing && p.join_url.starts_with(JOIN_PREFIX) && p.join_url.len() <= 512;
+-    let profile = profile_url(&p.profile_slug);
+-    // Presence is read by people of every language, so it stays English whatever the launcher's UI language.
+-    let join_label = "Join server";
+-    let download_label = "Download launcher";
+-    let profile_label = "Millida profile";
+-    let small_text = if p.playing { "In game" } else { "In launcher" };
+-    let buttons = if join_ok {
+-        vec![
+-            activity::Button::new(join_label, p.join_url.as_str()),
+-            activity::Button::new(download_label, SITE_URL),
+-        ]
+-    } else {
+-        vec![
+-            activity::Button::new(download_label, SITE_URL),
+-            match profile.as_deref() {
+-                Some(url) => activity::Button::new(profile_label, url),
+-                None => activity::Button::new("Discord Millida", DISCORD_URL),
+-            },
+-        ]
+-    };
+     let mut act = activity::Activity::new()
+         .activity_type(ActivityType::Playing)
+         .details(&p.details)
+         .state(&p.state)
+-        .assets(
+-            activity::Assets::new()
+-                .large_image(big)
+-                .large_text(big_text)
+-                .small_image("logo")
+-                .small_text(small_text),
+-        )
+-        .buttons(buttons);
++        .buttons(vec![activity::Button::new("Purrlix Launcher", SITE_URL)]);
+     if let Some(ts) = *since {
+         act = act.timestamps(activity::Timestamps::new().start(ts));
+     }
+ 
+     if let Err(e) = client.as_mut().map(|c| c.set_activity(act)).unwrap_or(Ok(())) {
+-        note_err(format!("активность не поставилась: {}", e));
++        note_err(format!("Could not set Discord activity: {}", e));
+         drop_client(client);
+         return;
+     }
+@@ -401,13 +337,13 @@
+             if val["evt"].as_str() == Some("ERROR") {
+                 VISIBLE.store(false, Ordering::SeqCst);
+                 note_err(format!(
+-                    "Discord отклонил активность: {}",
++                    "Discord rejected the activity: {}",
+                     val["data"]["message"].as_str().unwrap_or("?")
+                 ));
+                 return;
+             }
+         }
+-        Some(Err(e)) => note_err(format!("нет ответа от Discord: {}", e)),
++        Some(Err(e)) => note_err(format!("No response from Discord: {}", e)),
+         None => return,
+     }
+     VISIBLE.store(true, Ordering::SeqCst);
+@@ -420,25 +356,9 @@
+     use super::*;
+ 
+     #[test]
+-    fn profile_button_points_only_at_our_profile_page() {
+-        let cases: [(&str, Option<&str>); 7] = [
+-            ("danielgrash", Some("https://purrlix-services.invalid/u/danielgrash")),
+-            ("DanielGrash", Some("https://purrlix-services.invalid/u/danielgrash")),
+-            ("some_nick-2", Some("https://purrlix-services.invalid/u/some_nick-2")),
+-            ("", None),
+-            ("../admin", None),
+-            ("a b", None),
+-            ("evil.com/x", None),
+-        ];
+-        for (slug, want) in cases {
+-            assert_eq!(
+-                profile_url(slug).as_deref(),
+-                want,
+-                "slug «{}» must not escape {}: the value comes from the webview",
+-                slug,
+-                super::PROFILE_BASE
+-            );
+-        }
++    fn branded_activity_uses_purrlix_identity() {
++        assert_eq!(PURRLIX_DISCORD_APP_ID, "1571845947309162577");
++        assert_eq!(SITE_URL, "https://github.com/purrlix/launcher");
+     }
+ 
+     /// A worker parked in a read that never returns is how the window froze:
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -223,7 +223,6 @@
+         "installerIcon": "icons/icon.ico",
+         "installMode": "currentUser",
+         "languages": [
+-          "Russian",
+           "English"
+         ]
+       }

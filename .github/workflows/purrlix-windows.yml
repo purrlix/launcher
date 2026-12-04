@@ -1,9 +1,9 @@
-name: Purrlix Windows HUD test build
+name: Purrlix Windows English and Discord test build
 
 on:
   workflow_dispatch:
   push:
-    branches: [purrlix-windows-hud-autosetup]
+    branches: [purrlix-windows-english-discord]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-HUD-Test
+            artifact: Purrlix-Launcher-Windows-x64-English-Discord-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -91,6 +91,11 @@ jobs:
         shell: bash
         working-directory: src-tauri
         run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked purrlix_client::tests
+
+      - name: Test Purrlix Discord activity
+        shell: bash
+        working-directory: src-tauri
+        run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked discord::tests
 
       - name: Verify and stage package
         shell: bash

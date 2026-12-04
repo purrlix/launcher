@@ -7,7 +7,7 @@ m = json.loads((here / 'manifest.json').read_text())
 assert all(re.fullmatch(r'[0-9a-f]{40}', m[key]) for key in ('base','source'))
 head = subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if head != m['base']:
-    parent = subprocess.check_output(['git','rev-parse','HEAD^^^'],cwd=root,text=True).strip()
+    parent = subprocess.check_output(['git','rev-parse','HEAD^^^^'],cwd=root,text=True).strip()
     if parent != m['base']:
         raise SystemExit('Unexpected Purrlix base commit')
 parts = sorted(p for p in here.iterdir() if re.fullmatch(r'part-[0-9]{3}',p.name))
@@ -35,3 +35,7 @@ if hashlib.sha256(data).hexdigest() != '3c9b2849b0e46a429aeadecb432bb29c33fb25ca
 resources = root / 'src-tauri' / 'resources'
 resources.mkdir(parents=True,exist_ok=True)
 (resources / jar.name).write_bytes(data)
+
+patch = here / 'discord.patch'
+subprocess.run(['git','apply','--check',str(patch)],cwd=root,check=True)
+subprocess.run(['git','apply',str(patch)],cwd=root,check=True)
