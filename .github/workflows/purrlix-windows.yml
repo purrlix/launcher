@@ -1,4 +1,4 @@
-name: Purrlix Windows Servers and Free Cosmetics test build
+name: Purrlix Windows private Splash Fix client setup
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             extension: exe
-            artifact: Purrlix-Launcher-Windows-x64-Wardrobe-Test
+            artifact: Purrlix-Launcher-Windows-x64-Splash-Client-Test
     env:
       PURRLIX_MS_CLIENT_ID: ${{ vars.PURRLIX_MS_CLIENT_ID }}
       TARGET: ${{ matrix.target }}
@@ -90,10 +90,10 @@ jobs:
         run: |
           bun run tauri build --ci --target "$TARGET" --bundles "$BUNDLE" -- --locked
 
-      - name: Test Fabric HUD auto-setup on Windows
+      - name: Test exact private JAR allowlist on Windows
         shell: bash
         working-directory: src-tauri
-        run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked purrlix_client::tests
+        run: cargo test --release --package purrlix-launcher --lib --target "$TARGET" --locked private_client_setup_tests
 
       - name: Test Purrlix Discord activity
         shell: bash
@@ -140,9 +140,9 @@ jobs:
               f"Corresponding GPL source: {source}",
               'Development build. No Windows Authenticode signature or macOS notarization is provided.',
               'Minecraft Java and a Minecraft account are not bundled.',
-            'For Purrlix HUD: My builds > Set up Purrlix Client > Play. The bundled mod is installed automatically for supported Fabric builds from Minecraft 1.21 to 1.21.11.',
-            'Right Shift in a world opens the local HUD and capes. Do not install a second JAR manually.',
-            'All eight original wardrobe items are free. Items marked Launcher only do not appear in Minecraft.',
+            'Open Client > Install Splash Fix JAR and select your own verified 0.2.55 JAR. Fabric API is installed separately.',
+            'This launcher does not bundle your private JAR or auto-install the old Purrlix HUD. The chosen JAR has a 1.21.11 build only.',
+            'The imported client's cosmetic catalog may depend on external services. The installer does not unlock or guarantee access to it.',
             'Servers is a separate launcher tab with saved addresses, banners, favorites and on-demand status.',
           ]
           (out / 'BUILD-INFO.txt').write_text('\n'.join(notes) + '\n', encoding='utf-8')

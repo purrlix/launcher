@@ -1,0 +1,416 @@
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1128,7 +1128,7 @@
+                 <button className={'btn sm ' + (screen === 'builds' ? 'primary' : 'secondary')} aria-current={screen === 'builds' ? 'page' : undefined} type="button" onClick={() => onNav('builds')}>My builds</button>
+                 <button className={'btn sm ' + (screen === 'mods' ? 'primary' : 'secondary')} aria-current={screen === 'mods' ? 'page' : undefined} type="button" onClick={() => onNav('mods')}>Mods</button>
+                 <button className={'btn sm ' + (screen === 'skins' ? 'primary' : 'secondary')} aria-current={screen === 'skins' ? 'page' : undefined} type="button" onClick={() => onNav('skins')}>Cosmetics</button>
+-                <button className={'btn sm ' + (screen === 'hud' ? 'primary' : 'secondary')} aria-current={screen === 'hud' ? 'page' : undefined} type="button" onClick={() => onNav('hud')}>HUD</button>
++                <button className={'btn sm ' + (screen === 'hud' ? 'primary' : 'secondary')} aria-current={screen === 'hud' ? 'page' : undefined} type="button" onClick={() => onNav('hud')}>Client</button>
+                 <button className={'btn sm ' + (screen === 'myservers' ? 'primary' : 'secondary')} aria-current={screen === 'myservers' ? 'page' : undefined} type="button" onClick={() => onNav('myservers')}>Servers</button>
+                 <span style={{ flex: 1 }} />
+                 <PurrlixHeaderAccount openSettings={() => onNav('settings')} settingsOpen={screen === 'settings'} />
+diff --git a/src/components/CommandPalette.tsx b/src/components/CommandPalette.tsx
+--- a/src/components/CommandPalette.tsx
++++ b/src/components/CommandPalette.tsx
+@@ -17,7 +17,7 @@
+     ['mods', 'Mods', 'addons install'],
+     ['myservers', 'Servers', 'multiplayer address IP'],
+     ['skins', 'Cosmetics', 'skins wardrobe capes free'],
+-    ['hud', 'HUD', 'modules screen'],
++    ['hud', 'Client', 'import client pack fabric splash cosmetics'],
+   ]
+   const items: PaletteItem[] = local.map(([id, title, words]) => ({ id: 'screen:' + id, kind: 'screen', title, words, run: () => setScreen(id) }))
+   items.push({ id: 'screen:mc-news', kind: 'screen', title: t('Новости Minecraft'), words: t('mojang обновления игры снапшоты'), run: openMcNews })
+diff --git a/src/ipc/commands.ts b/src/ipc/commands.ts
+--- a/src/ipc/commands.ts
++++ b/src/ipc/commands.ts
+@@ -536,6 +536,7 @@
+ export const importInstance = (path: string, name: string, version: string, loader: string, extras?: string[]) =>
+   invoke<ImportedInstance>('import_instance', { path, name, version, loader, extras: extras ?? null })
+ 
++export const importPrivateClientJar = () => invoke<Profile>('import_private_client_jar')
+ export const importPackFile = (path?: string) => invoke<Profile>('import_pack_file', { path: path || null })
+ 
+ export const importDroppedPack = (id: number) => invoke<Profile>('import_dropped_pack', { id })
+diff --git a/src/screens/Play.tsx b/src/screens/Play.tsx
+--- a/src/screens/Play.tsx
++++ b/src/screens/Play.tsx
+@@ -308,7 +308,7 @@
+                 <Icon id="i-blocks" /><span><b>Make it yours</b><small>Use Mods to add content that matches your build.</small></span>
+               </div>
+               <div className="purrlix-home-guide-item">
+-                <Icon id="i-eye" /><span><b>Purrlix HUD</b><small>In Purrlix Client, press Right Shift in a world.</small></span>
++                <Icon id="i-eye" /><span><b>Purrlix Client</b><small>Import your client pack, then press Right Shift in a world.</small></span>
+               </div>
+             </aside>
+           </>}
+diff --git a/src/screens/PurrlixHud.tsx b/src/screens/PurrlixHud.tsx
+--- a/src/screens/PurrlixHud.tsx
++++ b/src/screens/PurrlixHud.tsx
+@@ -1,80 +1,52 @@
+ import { useRef, useState } from 'react'
+ import { Icon } from '../components/Icon'
+-import { PurrlixPerformance } from '../components/PurrlixPerformance'
++import { importPrivateClientJar } from '../ipc/commands'
+ import { hasTauri } from '../ipc/tauri'
+-import { PURRLIX_FABRIC_BUNDLES, PURRLIX_HUD_VERSION, setupPurrlixClient } from '../lib/setupPurrlixClient'
++import { selectInstalledBuildForPlay } from '../state/playBuild'
+ import { setScreen, showToast } from '../state/ui'
+ import '../styles/pixel/purrlix-tools.css'
+ 
+ export function PurrlixHud() {
+   const [busy, setBusy] = useState(false)
+-  const [minecraft, setMinecraft] = useState(PURRLIX_HUD_VERSION)
+-  const bundle = PURRLIX_FABRIC_BUNDLES.find((c) => c.minecraft === minecraft) ?? PURRLIX_FABRIC_BUNDLES[0]
+   const locking = useRef(false)
+-
+   async function setup() {
+     if (locking.current) return
+-    if (!hasTauri()) { showToast('Open the Windows launcher to set up Purrlix Client.', 'error'); return }
++    if (!hasTauri()) { showToast('Open the Windows launcher to import your Purrlix pack.', 'error'); return }
+     locking.current = true
+     setBusy(true)
+     try {
+-      await setupPurrlixClient(bundle.minecraft)
++      const imported = await importPrivateClientJar()
++      selectInstalledBuildForPlay(imported)
+       setScreen('play')
+-      showToast('Purrlix Client ' + bundle.minecraft + ' selected. Play to attach the HUD and local capes.', 'ok')
+-    } catch {
+-      showToast('Could not set up Purrlix Client. Try again or select a compatible Fabric build.', 'error')
++      showToast(imported.name + ' is selected. Press Play on Home.', 'ok')
++    } catch (e) {
++      const reason = String(e)
++      if (!/cancel|отмен/i.test(reason)) showToast('Import did not finish: ' + reason, 'error')
+     } finally {
+       locking.current = false
+       setBusy(false)
+     }
+   }
+-
+-  return (
+-    <section className="screen on purrlix-tools-page" aria-labelledby="purrlix-hud-title">
+-      <div className="purrlix-tools-wrap">
+-        <div className="purrlix-tools-title">
+-          <p className="purrlix-tools-eyebrow">IN-GAME TOOLS</p>
+-          <h1 id="purrlix-hud-title">Purrlix HUD</h1>
+-          <p>See your frame rate and coordinates without opening Minecraft’s debug screen.</p>
++  return <section className="screen on purrlix-tools-page" aria-labelledby="purrlix-client-title">
++    <div className="purrlix-tools-wrap">
++      <div className="purrlix-tools-title">
++        <p className="purrlix-tools-eyebrow">YOUR PRIVATE BUILD</p>
++        <h1 id="purrlix-client-title">Purrlix Client</h1>
++        <p>Import your exact Splash Fix JAR and launch it from Home. Your existing builds and worlds stay as they are.</p>
++      </div>
++      <div className="purrlix-hud-grid">
++        <article className="purrlix-hud-card"><Icon id="i-blocks" /><div><h2>Single client profile</h2><p>The launcher adds the verified JAR and matching Fabric API to a new profile.</p></div></article>
++        <article className="purrlix-hud-card"><Icon id="i-eye" /><div><h2>In-game Studio</h2><p>Open your client’s Right Shift menu, to use the controls included in that client.</p></div></article>
++      </div>
++      <div className="purrlix-hud-setup">
++        <h2>Start playing</h2>
++        <ol><li>Select your <strong>0.2.55 Splash Fix .jar</strong> below.</li><li>Press <strong>Play</strong> on Home after import.</li><li>Enter a world and press <kbd>Right Shift</kbd>.</li></ol>
++        <p>Target: Minecraft 1.21.11 · Fabric · Java 21. This launcher does not install its older HUD on Play.</p>
++        <div className="purrlix-hud-actions">
++          <button type="button" className="btn md primary" disabled={busy} onClick={() => void setup()}>{busy ? 'Importing…' : 'Install Splash Fix JAR'}</button>
++          <button type="button" className="btn md secondary" onClick={() => setScreen('builds')}>Open My builds</button>
+         </div>
+-        <div className="purrlix-hud-grid">
+-          <article className="purrlix-hud-card">
+-            <Icon id="i-eye" />
+-            <div><h2>FPS counter</h2><p>Show your current frame rate while you play.</p></div>
+-          </article>
+-          <article className="purrlix-hud-card">
+-            <Icon id="i-map" />
+-            <div><h2>Coordinates</h2><p>Keep X, Y and Z visible as you explore.</p></div>
+-          </article>
+-        </div>
+-        <div className="purrlix-hud-setup">
+-          <h2>Set up in three steps</h2>
+-          <ol>
+-            <li>Set up or select the Purrlix Client build.</li>
+-            <li>Click <strong>Play</strong> on Home. The launcher adds the HUD mod automatically on supported builds.</li>
+-            <li>Enter a world, then press <kbd>Right Shift</kbd> to change your HUD controls.</li>
+-          </ol>
+-          <p>Verified Minecraft versions: {PURRLIX_FABRIC_BUNDLES.map((c) => c.minecraft).join(', ')}.</p>
+-          <p>Other versions can launch normally, but the launcher does not add a HUD JAR to them.</p>
+-          <div className="purrlix-hud-actions">
+-            {PURRLIX_FABRIC_BUNDLES.length > 1 && <label>
+-              Minecraft version{' '}
+-              <select aria-label="Minecraft version for Purrlix HUD" value={bundle.minecraft} disabled={busy}
+-                onChange={(e) => setMinecraft(e.target.value)}>
+-                {PURRLIX_FABRIC_BUNDLES.map((c) => <option key={c.minecraft} value={c.minecraft}>{c.minecraft}</option>)}
+-              </select>
+-            </label>}
+-            <small>Fabric Loader {bundle.fabricLoader}+ · Java {bundle.java}+</small>
+-          </div>
+-          <div className="purrlix-hud-actions">
+-            <button type="button" className="btn md primary" disabled={busy} onClick={() => void setup()}>
+-              {busy ? 'Setting up…' : 'Set up Purrlix Client'}
+-            </button>
+-            <button type="button" className="btn md secondary" onClick={() => setScreen('builds')}>Open My builds</button>
+-          </div>
+-        </div>
+-        <PurrlixPerformance />
+       </div>
+-    </section>
+-  )
++    </div>
++  </section>
+ }
+diff --git a/src-tauri/src/commands/profiles.rs b/src-tauri/src/commands/profiles.rs
+--- a/src-tauri/src/commands/profiles.rs
++++ b/src-tauri/src/commands/profiles.rs
+@@ -614,6 +614,11 @@
+ }
+ 
+ #[tauri::command]
++pub async fn import_private_client_jar(app: tauri::AppHandle) -> Result<engine::Profile, String> {
++    engine::import_private_client_jar(app).await
++}
++
++#[tauri::command]
+ pub async fn import_pack_file(app: tauri::AppHandle, path: Option<String>) -> Result<engine::Profile, String> {
+     engine::import_pack_file(app, path).await
+ }
+diff --git a/src-tauri/src/engine/game/mod.rs b/src-tauri/src/engine/game/mod.rs
+--- a/src-tauri/src/engine/game/mod.rs
++++ b/src-tauri/src/engine/game/mod.rs
+@@ -10,7 +10,6 @@
+ mod launch_perf;
+ mod launch_pre;
+ mod pipeline;
+-mod purrlix_client;
+ #[cfg(test)]
+ mod launch_snap;
+ mod gamewin;
+diff --git a/src-tauri/src/engine/game/pipeline/mod.rs b/src-tauri/src/engine/game/pipeline/mod.rs
+--- a/src-tauri/src/engine/game/pipeline/mod.rs
++++ b/src-tauri/src/engine/game/pipeline/mod.rs
+@@ -161,7 +161,7 @@
+     access.get().await?;
+     if purrlix_local_mods {
+         // Don't let the inherited Millida updater fetch or remove a mod (or
+-        // replace a manually managed skin loader) before local HUD setup.
++        // replace any manually installed mods in imported or local builds.
+         return Ok(Arc::new(ModsOut { no_mod: "purrlix_local", ..ModsOut::default() }));
+     }
+     std::fs::create_dir_all(game_dir.join("mods")).ok();
+@@ -514,22 +514,6 @@
+ 
+ pub(crate) async fn launch(app: AppHandle, ask: LaunchAsk, perf: LaunchPerf) -> Result<String, String> {
+     let LaunchAsk { version_id, nick, with_fabric, ram_mb, profile, auth: auth_source, quick } = ask;
+-    let (purrlix_cape, purrlix_crown, purrlix_backpack) = match &auth_source {
+-        AuthSource::Account(Some(auth)) => (
+-            super::purrlix_client::wardrobe_cape_arg(auth.purrlix_cape.as_deref()),
+-            auth.purrlix_crown.map(|on| if on {
+-                "-Dpurrlix.wardrobe.crown=true"
+-            } else {
+-                "-Dpurrlix.wardrobe.crown=false"
+-            }),
+-            auth.purrlix_backpack.map(|on| if on {
+-                "-Dpurrlix.wardrobe.backpack=true"
+-            } else {
+-                "-Dpurrlix.wardrobe.backpack=false"
+-            }),
+-        ),
+-        _ => (None, None, None),
+-    };
+     check_cancel()?;
+     let _slot = match claim_profile_start(&profile, || emit(&app, "files", 2.0, "Останавливаем прошлый запуск этой сборки…")).await {
+         Ok(slot) => slot,
+@@ -579,12 +563,9 @@
+     let purrlix_mutable_profile = pack.is_none()
+         && !catalog_pack_settings(&settings)
+         && settings["authorLocked"].as_bool() != Some(true);
+-    let purrlix_local_mods = purrlix_mutable_profile
+-        && loader_id == "fabric"
+-        && (version_id == "latest"
+-            || game_version == "latest"
+-            || super::purrlix_client::has_bundle(&version_id)
+-            || super::purrlix_client::has_bundle(&game_version));
++    // A private build ships its own local mod list. Neither inherited cloud
++    // cosmetics nor the older bundled HUD should be injected into it.
++    let purrlix_local_mods = purrlix_mutable_profile;
+     // The network checks of this launch start now and run next to the install; each is awaited
+     // where its answer is needed. A refusal from the access check still stops the launch.
+     let mut pre = Preflight::start(&profile, &settings, pack.as_ref(), &auth_source.expected_yggdrasil(), &loader_id, purrlix_local_mods);
+@@ -727,73 +708,6 @@
+         None => None,
+     };
+     let java_major = java_major_of_bin(&java);
+-    // Bundled Purrlix Client is local-only. This is the actual Play path, after
+-    // the loader is resolved and the final existing mod set is available.
+-    let mut bundled_purrlix_ready = false;
+-    let resolved_game = ready.v["id"].as_str().unwrap_or(&game_version);
+-    let resolved_bundle = if purrlix_local_mods {
+-        super::purrlix_client::compatible_bundle(
+-            resolved_game,
+-            &loader_id,
+-            &ready.main_class,
+-            &ready.classpath,
+-            java_major,
+-        )
+-    } else {
+-        None
+-    };
+-    if purrlix_local_mods && resolved_bundle.is_none() {
+-        warn(&app, "Purrlix HUD not installed: this build's resolved Minecraft, Fabric Loader, or Java version is not supported.");
+-    }
+-    if let Some(bundle) = resolved_bundle {
+-        let dir = game_dir.clone();
+-        let setup = spawn_blocking_held(move |stop| {
+-            if stop.as_ref().is_some_and(|flag| flag.cancelled()) {
+-                None
+-            } else {
+-                Some(super::purrlix_client::ensure(&dir, bundle))
+-            }
+-        }).await;
+-        match setup {
+-            Ok(Some(Ok(super::purrlix_client::Setup::Conflict { reason, file }))) => {
+-                warn(&app, &format!("Purrlix HUD not installed: {reason} ({file}). Your mods were not changed."));
+-            }
+-            Ok(Some(Err(e))) => warn(&app, &format!("Purrlix HUD setup skipped: {e}. The game will still start.")),
+-            Ok(Some(Ok(super::purrlix_client::Setup::Installed
+-                | super::purrlix_client::Setup::Upgraded
+-                | super::purrlix_client::Setup::AlreadyPresent))) => bundled_purrlix_ready = true,
+-            Err(e) => warn(&app, &format!("Purrlix HUD setup could not finish: {e}")),
+-            _ => {}
+-        }
+-    } else if purrlix_mutable_profile
+-        && (!super::purrlix_client::has_bundle(resolved_game)
+-            || loader_id != "fabric"
+-            || (purrlix_local_mods && java_major.is_some()))
+-    {
+-        // An existing profile can switch Minecraft/loader without changing
+-        // folders. Back up our exact old JAR, never custom or disabled mods.
+-        let dir = game_dir.clone();
+-        let quarantine = spawn_blocking_held(move |stop| {
+-            if stop.as_ref().is_some_and(|flag| flag.cancelled()) {
+-                None
+-            } else {
+-                Some(super::purrlix_client::quarantine_incompatible(&dir))
+-            }
+-        }).await;
+-        match quarantine {
+-            Ok(Some(Ok(report))) => {
+-                if report.removed != 0 {
+-                    warn(&app, "Purrlix HUD is not supported on this build's current runtime. Its previous launcher JAR was backed up in the mods folder.");
+-                }
+-                if report.retained != 0 {
+-                    warn(&app, "A possible Purrlix JAR could not be safely backed up and was left untouched. Check your mods if Minecraft fails to start.");
+-                }
+-            }
+-            Ok(Some(Err(e))) => warn(&app, &format!("Could not check for an old Purrlix HUD JAR: {e}")),
+-            Err(e) => warn(&app, &format!("Purrlix HUD compatibility check could not finish: {e}")),
+-            _ => {}
+-        }
+-    }
+     check_cancel()?;
+     let mut args = jvm_args(&ArgsInput {
+         v: &ready.v,
+@@ -816,11 +730,6 @@
+         java_major,
+         platform: &platform,
+     });
+-    if bundled_purrlix_ready {
+-        for arg in [purrlix_cape, purrlix_crown, purrlix_backpack].into_iter().flatten() {
+-            args.insert(1, arg.into());
+-        }
+-    }
+     // Токен для мода — узкий, из /launcher/mod-session; нет его — мод без входа.
+     // Millida mod token: short, separate from the Microsoft account token, taken from the Millida API (/launcher/mod-session).
+     let mod_token = if mods.own_mod {
+diff --git a/src-tauri/src/engine/profiles/packfile.rs b/src-tauri/src/engine/profiles/packfile.rs
+--- a/src-tauri/src/engine/profiles/packfile.rs
++++ b/src-tauri/src/engine/profiles/packfile.rs
+@@ -219,6 +219,78 @@
+ 
+ fn base_name(p: &Path) -> String {
+     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Сборка".into())
++}
++
++const PRIVATE_CLIENT_FILE: &str = "Purrlix-Fabric-1.21.11-0.2.55-Splash-Fix.jar";
++const PRIVATE_CLIENT_SHA256: &str = "135cbb3fc313d724726ff121afdb82a2cb3a83b135e3f0541d8fe58c5547faab";
++const PRIVATE_CLIENT_BYTES: u64 = 9837949;
++
++/// Approve exactly the user's selected byte-verified client, never the older
++/// built-in mod. There is no URL/hash upload for this private file.
++fn is_private_client(bytes: &[u8]) -> bool {
++    use sha2::{Digest, Sha256};
++    bytes.len() as u64 == PRIVATE_CLIENT_BYTES
++        && format!("{:x}", Sha256::digest(bytes)) == PRIVATE_CLIENT_SHA256
++}
++
++struct LocalPackStaging(std::path::PathBuf);
++impl Drop for LocalPackStaging {
++    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
++}
++
++pub async fn import_private_client_jar(app: AppHandle) -> Result<Profile, String> {
++    use std::io::Read;
++    use std::sync::atomic::{AtomicU64, Ordering};
++    static SEQ: AtomicU64 = AtomicU64::new(0);
++    let Some(picked) = pick_file(dialog().add_filter("Purrlix client JAR", &["jar"])
++        .set_title("Choose the 0.2.55 Splash Fix JAR")).await else {
++        return Err("Cancelled".into());
++    };
++    let file = std::fs::File::open(&picked).map_err(|e| e.to_string())?;
++    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
++        return Err("Choose the Splash Fix JAR file.".into());
++    }
++    let mut bytes = Vec::new();
++    file.take(PRIVATE_CLIENT_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
++    if !is_private_client(&bytes) {
++        return Err("This is not the verified Purrlix 0.2.55 Splash Fix JAR for Minecraft 1.21.11.".into());
++    }
++    let root = data_dir().join("tmp");
++    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
++    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
++    let work = root.join(format!("purrlix-client-import-{}-{seq}", std::process::id()));
++    // Do not reuse or erase a pre-existing temporary directory.
++    std::fs::create_dir(&work).map_err(|e| e.to_string())?;
++    let staging = LocalPackStaging(work);
++    let mods = staging.0.join("overrides").join("mods");
++    std::fs::create_dir_all(&mods).map_err(|e| e.to_string())?;
++    std::fs::write(mods.join(PRIVATE_CLIENT_FILE), &bytes).map_err(|e| e.to_string())?;
++    let index = serde_json::json!({
++        "formatVersion": 1, "game": "minecraft", "versionId": "splash-fix-0.2.55",
++        "name": "Purrlix Splash Fix 1.21.11",
++        "dependencies": {"minecraft": "1.21.11", "fabric-loader": "0.19.5"},
++        "files": [{
++            "path": "mods/fabric-api-0.141.6+1.21.11.jar",
++            "downloads": ["https://cdn.modrinth.com/data/P7dR8mSH/versions/6qAuTtLR/fabric-api-0.141.6%2B1.21.11.jar"],
++            "hashes": {"sha1": "c98467cbbaf4d197377266795ae015f4130d65b6", "sha512": "852d3682c4f353fd0ca86546af8578513e8bcf628377fa9d49c556bc59c5024c69ab56c92fc6dfba11fed19e4316a3f5636e7e07fd3d96f7043b531aef59b637"},
++            "fileSize": 2426039, "env": {"client":"required", "server":"unsupported"}
++        }]
++    });
++    std::fs::write(staging.0.join("modrinth.index.json"), index.to_string()).map_err(|e| e.to_string())?;
++    let profile = from_mrpack(Progress { app: &app, job: None }, &staging.0, "Purrlix Splash Fix").await?;
++    let installed = std::fs::read(profile_dir(&profile.name).join("mods").join(PRIVATE_CLIENT_FILE))
++        .map_err(|_| "The selected JAR could not be copied into the new build.")?;
++    if !is_private_client(&installed) { return Err("The installed JAR failed verification.".into()); }
++    Ok(profile)
++}
++
++#[cfg(test)]
++mod private_client_setup_tests {
++    #[test]
++    fn does_not_accept_a_renamed_jar() {
++        assert!(!super::is_private_client(b"PK fake version"));
++        assert!(!super::is_private_client(&vec![0; super::PRIVATE_CLIENT_BYTES as usize]));
++    }
+ }
+ 
+ pub async fn import_pack_file(app: AppHandle, path: Option<String>) -> Result<Profile, String> {
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -544,6 +544,7 @@
+             commands::profiles::move_blockers,
+             commands::profiles::close_move_sources,
+             commands::profiles::import_pack_file,
++            commands::profiles::import_private_client_jar,
+             commands::profiles::import_dropped_pack,
+             commands::accounts::ms_device_start,
+             commands::accounts::ms_device_poll,
